@@ -473,7 +473,13 @@ def _http(method, url, body=None, headers=None, timeout=3700):
     import urllib.error
     import urllib.request
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # mai attraverso un proxy di sistema
-    req = urllib.request.Request(url, data=body, headers=dict(headers or {}), method=method)
+    headers = dict(headers or {})
+    if url.startswith("http://127.0.0.1:"):
+        # 2.00 (SIS-03): segreto di sessione locale del Germano che usa questa cartella dati, se attivo
+        secret = str((common.read_json(os.path.join(common.STATE_DIR, "local_session.json"), {}) or {}).get("secret") or "")
+        if secret:
+            headers.setdefault("X-Germano-Local", secret)
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with opener.open(req, timeout=timeout) as r:
             return r.status, dict(r.headers.items()), r.read()

@@ -1,6 +1,6 @@
 """Costruisce i pacchetti Debian/Ubuntu AUTOSUFFICIENTI (nessuna dipendenza, nessun download all'installazione):
-  germano.ai-1.10/releases/linux/germano-1.10.deb          suite completa  -> /opt/germano
-  germano.ai-1.10/releases/linux/germano-client-1.10.deb   client leggero  -> /opt/germano-client
+  <release>/releases/<sistema>/germano<edizione>-<versione>.deb          suite completa  -> /opt/germano
+  <release>/releases/<sistema>/germano<edizione>-<versione>.deb   client leggero  -> /opt/germano-client
 partendo da sorgenti/linux/<edizione>, dipendenze/linux (Python portabile + librerie in versione Linux) e modelli/.
 
 Il .deb e' scritto direttamente (archivio «ar» con debian-binary, control.tar.gz e data.tar.gz), quindi si
@@ -62,8 +62,33 @@ EXECUTABLE_APP = re.compile(r"(^|/)germano\.sh$")
 PBS_SKIP = re.compile(r"^python/lib/python3\.11/(test|idlelib|turtledemo|tkinter/test|lib2to3/tests|ensurepip/_bundled)/")
 # llama.cpp (Sistema 2): dall'archivio ufficiale solo il server, le librerie che carica (soname + file reale) e le
 # varianti della CPU di ggml (scelte all'avvio secondo il processore). Niente RPC, niente altri strumenti.
-LLAMA_KEEP = re.compile(r"^(llama-server|libllama-server-impl\.so|lib(llama|llama-common|mtmd|ggml|ggml-base)\.so\.0(\.\d+)*|"
+# 2.00: la versione delle librerie non e' piu' scritta nel filtro (b12236: libllama.so.0, b12780: libllama.so.1); che
+# non manchi nulla lo verifica from_llama_tarball leggendo le dipendenze dichiarate dai file stessi.
+LLAMA_KEEP = re.compile(r"^(llama-server|libllama-server-impl\.so|lib(llama|llama-common|mtmd|ggml|ggml-base)\.so\.\d+(\.\d+)*|"
                         r"libggml-cpu-[a-z0-9]+\.so|LICENSE)$")
+LLAMA_OWN_LIB = re.compile(r"^lib(llama|ggml|mtmd)[^/]*$")
+
+
+def elf_needed(data):
+    """Librerie richieste (DT_NEEDED) da un file ELF a 64 bit; [] se non e' un ELF."""
+    import struct
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return []
+    shoff, = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    out = []
+    for s in sections:
+        if s[1] != 6:                                    # SHT_DYNAMIC
+            continue
+        strings = sections[s[6]][4]                      # la tabella dei nomi (sh_link)
+        for off in range(s[4], s[4] + s[5], s[9] or 16):
+            tag, val = struct.unpack_from("<qQ", data, off)
+            if tag == 0:
+                break
+            if tag == 1:                                 # DT_NEEDED
+                out.append(data[strings + val:data.index(b"\0", strings + val)].decode("utf-8", "replace"))
+    return out
 
 
 class Entry:
@@ -171,6 +196,7 @@ def from_llama_tarball(entries, dst, doc):
     tars = [f for f in os.listdir(folder) if re.match(r"^llama-b\d+-bin-ubuntu-x64\.tar\.gz$", f)]
     assert len(tars) == 1, f"atteso un archivio di llama.cpp in {folder}: {tars} (scarica_dipendenze.py llama)"
     n = 0
+    needed = {}
     with tarfile.open(os.path.join(folder, tars[0]), "r:gz") as tar:
         for m in tar:
             base = m.name.rsplit("/", 1)[-1]
@@ -185,11 +211,18 @@ def from_llama_tarball(entries, dst, doc):
             elif m.isfile():
                 data = tar.extractfile(m).read()
                 put_file(entries, f"{dst}/{base}", 0o755, m.mtime, len(data), (lambda d=data: io.BytesIO(d)))
+                needed[base] = [d for d in elf_needed(data) if LLAMA_OWN_LIB.match(d)]
                 n += 1
     for path, e in list(entries.items()):          # ogni collegamento deve puntare a un file incluso
         if e.kind == "link" and path.startswith(dst + "/"):
             assert entries.get(f"{dst}/{e.link}") is not None and entries[f"{dst}/{e.link}"].kind == "file", path
     assert entries[f"{dst}/llama-server"].mode == 0o755 and f"{dst}/libllama-server-impl.so" in entries
+    # 2.00: ogni libreria di llama.cpp richiesta da un file incluso deve essere inclusa (col nome con cui viene
+    # cercata): un cambio di versione delle librerie nell'archivio ferma la costruzione invece di dare un pacchetto
+    # in cui il Sistema 2 non parte.
+    absent = sorted({f"{base} richiede {dep}" for base, deps in needed.items() for dep in deps if f"{dst}/{dep}" not in entries})
+    assert not absent, f"librerie di llama.cpp richieste ma non incluse (aggiornare LLAMA_KEEP): {absent}"
+    assert needed.get("llama-server") and needed.get("libllama-server-impl.so"), "dipendenze di llama-server non lette"
     return n
 
 
@@ -225,6 +258,10 @@ def from_wheel(entries, wheel, site, runtime):
         if info.is_dir():
             continue
         name = info.filename
+        if "/__pycache__/" in name or name.endswith((".pyc", ".pyo")):
+            # 2.00: alcune wheel (PySide6/support) contengono la cache compilata di un altro Python (cpython-312): nel
+            # pacchetto non entra nessuna cache (cancello_pacchetto.py, regola 4); il Python del pacchetto non la userebbe
+            continue
         m = re.match(r"^[^/]+\.data/([^/]+)/(.*)$", name)
         if m:
             kind, rest = m.groups()
@@ -284,7 +321,7 @@ def build(edition):
     t0 = time.time()
     print(f"== {ed['package']} {version} -> {out}")
     entries = {}
-    from_disk(entries, src, root, APP_EXCLUDE_TOP)
+    from_disk(entries, src, root, APP_EXCLUDE_TOP | coerenza_sorgenti.RUNTIME_FILES)   # mai i file scritti in esecuzione
     info = ('{\n  "edition": "%s",\n  "version": "%s",\n  "installer": "deb",\n  "app_dir": "/%s",\n'
             '  "data_dir": null,\n  "tech_dir": null\n}\n' % ("suite" if edition == "germano" else "client", version, root))
     put_file(entries, f"{root}/germano_install.json", 0o644, int(time.time()), len(info),
@@ -311,7 +348,18 @@ def build(edition):
                      "runtime/lib/python3.11/site-packages/av/__init__.py",
                      "runtime/lib/python3.11/site-packages/rapidocr/__init__.py",
                      "runtime/lib/python3.11/site-packages/onnx_asr/__init__.py"):
-            assert f"{root}/{need}" in entries, f"manca {need} (modelli o librerie della 1.10 non pronti per Linux)"
+            assert f"{root}/{need}" in entries, f"manca {need} (modelli o librerie della release non pronti per Linux)"
+        # 2.00 (MOT-18): ogni modello con il proprio manifesto aggiornato (fonte, licenza, SHA-256 di ogni file)
+        import genera_manifesti
+        if genera_manifesti.main([MODELS, "--controlla"]):
+            raise SystemExit("ERRORE: manifesti dei modelli assenti o non aggiornati: esegui build/genera_manifesti.py.")
+    # 2.00: cancello comune ai tre costruttori. Programma completo (germano/web/ e moduli nuovi compresi), tutti i file
+    # dei manifesti dei modelli, nessuna libreria tolta (PyTorch, transformers, EasyOCR, SciPy), nessuna cache di Python.
+    import cancello_pacchetto
+    gate = cancello_pacchetto.check(entries, RELEASE, edition, f"{root}/", f"{root}/models/" if edition == "germano" else None)
+    print(f"   cancello 2.00: {gate['programma']} file del programma" +
+          (f" ({gate['germano_web']} di germano/web/), {gate['modelli']} file dei modelli secondo i manifesti"
+           if edition == "germano" else "") + "; nessuna libreria tolta, nessuna cache di Python")
     # comando, voce di menu, icone, copyright
     launcher = f"#!/bin/sh\n# {ed['title']}: avvia il programma installato in /{root}\nexec /{root}/germano.sh \"$@\"\n"
     put_file(entries, f"usr/bin/{ed['command']}", 0o755, int(time.time()), len(launcher),
@@ -450,14 +498,17 @@ def verify(deb, ed, root, n_files):
         need = {f"./{root}/germano_desktop.py", f"./{root}/germano.sh", f"./{root}/runtime/bin/python3",
                 f"./usr/bin/{ed['command']}", f"./usr/share/applications/{ed['desktop']}.desktop"}
         if ed["package"] == "germano-ai":
-            need |= {f"./{root}/runtime/llama/llama-server", f"./{root}/runtime/llama/libllama.so.0",
+            need |= {f"./{root}/runtime/llama/llama-server",
                      f"./{root}/runtime/7zip/7zzs", f"./{root}/models/whisper-small/model.bin",
                      f"./{root}/models/qwen3.5-0.8b/germano.json", f"./{root}/germano/speech_worker.py"}
-        modes, n = {}, 0
+        modes, n, llama_links = {}, 0, {}
+        llama_link = re.compile(rf"^\./{re.escape(root)}/runtime/llama/libllama\.so\.\d+$")
         with tarfile.open(fileobj=f, mode="r|gz") as data:
             for m in data:
                 if m.isfile():
                     n += 1
+                if llama_link.match(m.name):
+                    llama_links[m.name] = m.type
                 if m.name in need or m.name.endswith(("/QtWebEngineProcess", "/python3.11")):
                     modes[m.name] = (m.type, oct(m.mode))
     missing = need - set(modes)
@@ -466,7 +517,7 @@ def verify(deb, ed, root, n_files):
     assert modes[f"./{root}/germano.sh"][1] == "0o755" and modes[f"./usr/bin/{ed['command']}"][1] == "0o755"
     if ed["package"] == "germano-ai":
         assert modes[f"./{root}/runtime/llama/llama-server"] == (tarfile.REGTYPE, "0o755")
-        assert modes[f"./{root}/runtime/llama/libllama.so.0"][0] == tarfile.SYMTYPE
+        assert list(llama_links.values()) == [tarfile.SYMTYPE], f"atteso un collegamento libllama.so.N: {llama_links}"
         assert modes[f"./{root}/runtime/7zip/7zzs"] == (tarfile.REGTYPE, "0o755")
     print(f"  verifica: control, script e {n:,} file riletti; permessi: " +
           ", ".join(f"{k.split('/')[-1]}={v[1]}" for k, v in sorted(modes.items())))

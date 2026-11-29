@@ -1,4 +1,4 @@
-"""Scarica le dipendenze OFFLINE per Linux e macOS in germano.ai-1.10/dipendenze/<os>/:
+"""Scarica le dipendenze OFFLINE per Linux e macOS in <release>/dipendenze/<os>/:
 - l'interprete Python portabile (python-build-standalone, CPython 3.11 come il runtime Windows), verificato con
   l'impronta SHA256SUMS pubblicata nella release;
 - tutte le librerie (wheel binari) nelle STESSE versioni del runtime Windows collaudato, piu' quelle della finestra
@@ -39,7 +39,7 @@ import zipfile
 sys.dont_write_bytecode = True
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 BUILD = os.path.dirname(os.path.abspath(__file__))
-RELEASE = os.path.abspath(os.path.join(BUILD, "..", "..", "..", ".."))           # germano.ai-1.10
+RELEASE = os.path.abspath(os.path.join(BUILD, "..", "..", "..", ".."))           # cartella della release
 WIN_RUNTIME = os.path.join(RELEASE, "dipendenze", "windows", "runtime-germano")
 WIN_CLIENT_RUNTIME = os.path.join(RELEASE, "dipendenze", "windows", "runtime-germano-client")
 PYTHON = os.path.join(WIN_RUNTIME, "python.exe")
@@ -51,7 +51,6 @@ from packaging.version import Version  # noqa: E402
 PBS_RELEASE = "20261021"
 PBS_VERSION = "3.11.17"
 PBS_URL = "https://github.com/astral-sh/python-build-standalone/releases/download/{rel}/{name}"
-TORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
 NOT_FOR_UNIX = {"pywin32", "pip"}            # solo Windows / non serve all'app
 
 TARGETS = {
@@ -71,7 +70,7 @@ TARGETS = {
                "env": {"sys_platform": "darwin", "platform_system": "Darwin", "platform_machine": "arm64",
                        "os_name": "posix"},
                "window": ["pywebview"]},
-              # Mac Intel: solo il client (PyTorch non pubblica piu' torch per macOS Intel dalla 2.3)
+              # Mac Intel: solo il client (la suite e' collaudata e distribuita solo per Apple Silicon)
               {"arch": "x86_64", "editions": ("germano-client",),
                "pbs": "x86_64-apple-darwin",
                "platforms": [f"macosx_{v}_0_x86_64" for v in (15, 14, 13, 12, 11)] +
@@ -95,7 +94,10 @@ UBUNTU = {"mirror": "https://archive.ubuntu.com/ubuntu/", "dist": "jammy", "name
                        "libxcb-xkb1", "libxkbcommon-x11-0")}
 # llama.cpp per il Sistema 2 (stessa build su tutti i sistemi). Linux: richiede glibc 2.34, libstdc++ di GCC 12,
 # OpenSSL 3 e libgomp1, tutti presenti in Ubuntu 22.04+ Desktop. macOS: Apple Silicon, macOS 13.3+.
-LLAMA_TAG = "b12236"
+# 2.00: b12780 (26/11/2026) al posto di b12236. La build fa parte della calibrazione del Sistema 2: e' quella con cui
+# Qwen3.5-0.8B Q6_K e' stato misurato sull'insieme da 682 casi (0 dati veri rilasciati su 357, margine 0,194 sulla
+# soglia del profilo PA). Cambiarla significa ripetere la misura (vedi germano/system2_resolver.py).
+LLAMA_TAG = "b12780"
 LLAMA_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{tag}"
 LLAMA_ASSETS = {"windows": "llama-{tag}-bin-win-cpu-x64.zip", "linux": "llama-{tag}-bin-ubuntu-x64.tar.gz",
                 "macos": "llama-{tag}-bin-macos-arm64.tar.gz"}
@@ -211,7 +213,7 @@ def fetch(target, wanted, dest, lock, notes):
             key = canonicalize_name(r.name)
             if key in have:
                 continue
-            index = TORCH_CPU_INDEX if target["env"]["sys_platform"] == "linux" and key in ("torch", "torchvision") else None
+            index = None                       # solo PyPI (dalla 2.00 nessuna libreria da altri indici)
             pin = lock.get(key)
             tries = []
             if pin and (not r.specifier or r.specifier.contains(Version(pin[1]).public, prereleases=True)):
@@ -519,6 +521,7 @@ def main():
         fetch_python(target, os.path.join(base, "python"))
         dest = os.path.join(base, f"wheels-{target['arch']}")
         notes = []
+        keep = set()
         for edition in target["editions"]:
             wanted = [f"{n}=={v}" for key, (n, v) in sorted(locks[edition].items()) if key not in NOT_FOR_UNIX]
             wanted += target["window"]
@@ -542,6 +545,15 @@ def main():
                 for key in sorted(closure):
                     f.write(f"{have[key][0]}=={have[key][1]}  # {have[key][3]}\n")
             report[f"{edition}-{target['arch']}"] = len(closure)
+            keep |= {have[key][3] for key in closure}
+        # 2.00: via le wheel che nessuna edizione usa piu' (es. torch, transformers, easyocr e le loro dipendenze)
+        stale = sorted(f for f in os.listdir(dest) if f.endswith(".whl") and f not in keep)
+        freed = 0
+        for f in stale:
+            freed += os.path.getsize(os.path.join(dest, f))
+            os.remove(os.path.join(dest, f))
+        if stale:
+            print(f"  tolte {len(stale)} wheel non piu' usate ({freed / 2**20:.0f} MB): " + ", ".join(s.split('-')[0] for s in stale))
         for n in sorted(set(notes)):
             print("  nota:", n)
         size = sum(os.path.getsize(os.path.join(dest, f)) for f in os.listdir(dest))

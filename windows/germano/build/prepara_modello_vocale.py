@@ -6,7 +6,9 @@
    da faster-whisper): 967 MB -> circa 245 MB, stessi risultati del caricamento «int8» del modello originale.
 3. Scrive il manifesto germano.json (origine, revisione, licenza, impronte) letto da germano/speech.py.
 
-Si esegue su Windows con il python di dipendenze/windows/runtime-germano (che ha torch, transformers e ctranslate2):
+Serve SOLO a chi rigenera il modello vocale. Va eseguito con un Python che ha torch, transformers e ctranslate2: dalla
+2.00 il runtime di Germano (dipendenze/windows/runtime-germano) non contiene piu' torch e transformers, quindi occorre
+un ambiente a parte (python -m venv; pip install torch transformers ctranslate2):
     python -B prepara_modello_vocale.py [--sorgente <cartella con i file gia' scaricati>]
 Nessun file scaricato viene eseguito: sono pesi (safetensors) e file JSON.
 """

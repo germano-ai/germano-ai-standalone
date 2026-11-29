@@ -1,4 +1,4 @@
-/* Germano AI 1.10 - Remote Control: lo stesso codice gira nel browser di qualsiasi dispositivo della rete locale
+/* Germano AI 2.00 - Remote Control: lo stesso codice gira nel browser di qualsiasi dispositivo della rete locale
    (pagina /remote del Germano Server) e in Germano Client (che lo serve in locale e inoltra le richieste al server).
    Stesso paradigma della Dashboard: Harness AI (static/harness.js, con la Glass Window), Sanitizzazione manuale,
    Impostazioni, Guida. Tutto il testo ricevuto dal server viene inserito come testo (mai come HTML). */
@@ -767,6 +767,74 @@
         renderConnect(data.token);
     }
 
+    // ------------------------------------------------------------------ Germano Client: estensione Chrome e plugin Office
+    const RC_ADDON_MAP = [
+        ['chrome', 'rcGateAddonChrome', 'rcAddonChrome', 'rcAddonBadgeChrome'],
+        ['word', 'rcGateAddonWord', 'rcAddonWord', 'rcAddonBadgeWord'],
+        ['excel', 'rcGateAddonExcel', 'rcAddonExcel', 'rcAddonBadgeExcel'],
+        ['powerpoint', 'rcGateAddonPowerPoint', 'rcAddonPowerPoint', 'rcAddonBadgePowerPoint'],
+    ];
+    let clientAddonsState = null;
+
+    function renderClientAddons(st) {
+        if (!CLIENT || !st || !st.items) return;
+        clientAddonsState = st;
+        RC_ADDON_MAP.forEach(([key, gId, sId, bId]) => {
+            const it = st.items[key] || {};
+            if ($(gId)) $(gId).checked = Boolean(it.installed);
+            if ($(sId)) $(sId).checked = Boolean(it.installed);
+            if ($(bId)) {
+                $(bId).textContent = it.installed ? T('· installato', '· installed')
+                    : (it.detected ? T('· rilevato', '· detected') : T('· non installato', '· not installed'));
+            }
+        });
+        if ($('rcAddonChromePath')) {
+            $('rcAddonChromePath').textContent = (st.items.chrome && st.items.chrome.path)
+                || T('Attiva Google Chrome qui sopra e clicca Applica.', 'Enable Google Chrome above and click Apply.');
+        }
+        if ($('rcAddonOfficeStatus')) {
+            $('rcAddonOfficeStatus').textContent = st.any_office_installed
+                ? T(`Bridge HTTPS Office locale: https://127.0.0.1:${st.office_https_port}/addons/office/`,
+                    `Local Office HTTPS bridge: https://127.0.0.1:${st.office_https_port}/addons/office/`)
+                : T('Nessun plugin Office attivo.', 'No Office plugin enabled.');
+        }
+    }
+
+    async function refreshClientAddons() {
+        if (!CLIENT) return;
+        const { ok, data } = await api('/client/addons/status');
+        if (ok && data && data.items) renderClientAddons(data);
+    }
+
+    function gatherClientAddons(fromGate) {
+        const sel = {};
+        RC_ADDON_MAP.forEach(([key, gId, sId]) => {
+            const el = $(fromGate ? gId : sId);
+            if (el) sel[key] = Boolean(el.checked);
+        });
+        return sel;
+    }
+
+    function clientAddonsChanged(sel) {
+        if (!clientAddonsState || !clientAddonsState.items) return Object.values(sel).some(Boolean);
+        return RC_ADDON_MAP.some(([key]) => Boolean(sel[key]) !== Boolean((clientAddonsState.items[key] || {}).installed));
+    }
+
+    async function applyClientAddons(sel, msgEl) {
+        if (!CLIENT) return;
+        if (msgEl) msgEl.textContent = T('Applicazione…', 'Applying…');
+        const { ok, status, data } = await api('/client/addons/apply', { json: sel });
+        if (ok && data) {
+            renderClientAddons(data);
+            if (msgEl) msgEl.textContent = T('✅ Estensioni aggiornate.', '✅ Extensions updated.');
+            toast(T('Estensioni e plugin aggiornati.', 'Extensions and plugins updated.'), 'success', 3000);
+        } else {
+            const err = errText(data, status);
+            if (msgEl) msgEl.textContent = err;
+            toast(err, 'error', 5000);
+        }
+    }
+
     // ------------------------------------------------------------------ Germano Client: collegamento al server
     function showGate(message) {
         $('rcApp').hidden = true;
@@ -775,9 +843,14 @@
         $('rcClientServerGate').hidden = false;
         banner(message, true);
         api('/client/config').then(({ ok, data }) => { if (ok && !$('rcGateAddr').value) $('rcGateAddr').value = data.server_url || ''; });
+        refreshClientAddons();
     }
 
-    async function saveClientServer(addr) {
+    async function saveClientServer(addr, fromGate = false) {
+        if (CLIENT && fromGate) {
+            const sel = gatherClientAddons(true);
+            if (clientAddonsChanged(sel)) await applyClientAddons(sel, null);
+        }
         const { ok, status, data } = await api('/client/config', { json: { server: addr } });
         if (!ok) { banner(errText(data, status), true); return; }
         banner('');
@@ -882,10 +955,40 @@
         $('optReset').addEventListener('click', resetOptions);
         $('rcTokenBtn').addEventListener('click', createToken);
         // Germano Client
-        $('rcServerSave').addEventListener('click', () => saveClientServer($('rcServerAddr').value.trim()));
+        $('rcServerSave').addEventListener('click', () => saveClientServer($('rcServerAddr').value.trim(), false));
         $('rcServerFind').addEventListener('click', () => findServers('rcServerList', 'rcServerAddr'));
-        $('rcGateSave').addEventListener('click', () => saveClientServer($('rcGateAddr').value.trim()));
+        $('rcGateSave').addEventListener('click', () => saveClientServer($('rcGateAddr').value.trim(), true));
         $('rcGateFind').addEventListener('click', () => findServers('rcGateList', 'rcGateAddr'));
+        if ($('rcAddonsApply')) {
+            $('rcAddonsApply').addEventListener('click', () => applyClientAddons(gatherClientAddons(false), $('rcAddonsMsg')));
+        }
+        if ($('rcAddonCopyChrome')) {
+            $('rcAddonCopyChrome').addEventListener('click', async () => {
+                const p = (clientAddonsState && clientAddonsState.items && clientAddonsState.items.chrome && clientAddonsState.items.chrome.path) || '';
+                if (!p) { toast(T('Attiva prima Google Chrome e clicca Applica.', 'Enable Google Chrome first and click Apply.'), 'warn', 3500); return; }
+                const ok = await copyText(p);
+                toast(ok ? T('Percorso estensione copiato.', 'Extension path copied.') : T('Copia il percorso a mano.', 'Copy the path manually.'), ok ? 'success' : 'warn', 2500);
+            });
+        }
+        if ($('rcAddonOpenChrome')) {
+            $('rcAddonOpenChrome').addEventListener('click', async () => {
+                const { ok, data } = await api('/client/addons/open-folder', { json: { target: 'chrome' } });
+                if (!ok) toast((data && data.message) || T('Installa prima l\'estensione Chrome.', 'Install the Chrome extension first.'), 'warn', 3500);
+            });
+        }
+        if ($('rcAddonOpenOffice')) {
+            $('rcAddonOpenOffice').addEventListener('click', async () => {
+                const { ok, data } = await api('/client/addons/open-folder', { json: { target: 'office' } });
+                if (!ok) toast((data && data.message) || T('Installa prima almeno un plugin Office.', 'Install at least one Office plugin first.'), 'warn', 3500);
+            });
+        }
+        if ($('rcAddonTrustCert')) {
+            $('rcAddonTrustCert').addEventListener('click', async () => {
+                const { ok, data } = await api('/client/addons/trust-cert', { json: {} });
+                toast((data && data.message) || (ok ? T('Certificato installato.', 'Certificate installed.') : T('Operazione non riuscita.', 'Operation failed.')), ok ? 'success' : 'warn', 5000);
+                refreshClientAddons();
+            });
+        }
         $('rcUpdCheck').addEventListener('click', async () => { await api('/client/update/check', { method: 'POST', json: {} }); setTimeout(refreshUpdate, 1500); });
         $('rcUpdInstall').addEventListener('click', installUpdate);
         $('rcUpdateRestart').addEventListener('click', installUpdate);
@@ -915,5 +1018,5 @@
     selectTab(load('session', K.tab, 'harness'), false);
     loadInfo(true);
     setInterval(() => { if (!document.hidden) loadInfo(false); }, DETECT_MS);
-    if (CLIENT) { refreshUpdate(); setInterval(refreshUpdate, 30000); }
+    if (CLIENT) { refreshUpdate(); refreshClientAddons(); setInterval(refreshUpdate, 30000); }
 })();

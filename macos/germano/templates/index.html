@@ -42,6 +42,7 @@
         <symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></symbol>
         <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="4"/><path d="M12 8v1M12 15v1M8 12h1M15 12h1"/></symbol>
         <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="13" r="1.2"/></symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M17 13v8M13 17h8"/></symbol>
     </svg>
 
     <!-- INTESTAZIONE: marchio, schede principali, stato -->
@@ -345,6 +346,7 @@
                 <button type="button" class="settings-link" data-pane="ai"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span data-en="AI, keys &amp; Chatbot">AI, chiavi e Chatbot</span></button>
                 <button type="button" class="settings-link" data-pane="proxy"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-en="Proxy &amp; APIs">Proxy e API</span></button>
                 <button type="button" class="settings-link" data-pane="integrations"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-en="MCP &amp; UTCP integrations">Integrazioni MCP e UTCP</span></button>
+                <button type="button" class="settings-link" data-pane="addons"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span data-en="Extensions &amp; plugins">Estensioni e plugin</span></button>
                 <button type="button" class="settings-link" data-pane="system"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span data-en="System &amp; log">Sistema e registro</span></button>
                 <button type="button" class="settings-link" data-pane="updates"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span data-en="Updates">Aggiornamenti</span><span class="tab-dot" id="updatesDot" hidden></span></button>
                 <button type="button" class="settings-link" data-pane="about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span data-en="About Germano">Informazioni</span></button>
@@ -429,6 +431,17 @@
                         <div class="auth-admin" id="authAdmin"></div>
                     </div>
 
+                    <div class="addons-welcome" id="welcomeAddonsBox">
+                        <h4 class="mode-detail-title" data-en="Browser extension &amp; Microsoft Office plugins (optional)">Estensione Chrome e plugin Microsoft Office (opzionali)</h4>
+                        <p class="restore-desc" data-en="Adds a 1-click «Anonymize all» button with a configurable data-type gear for Google Docs/Sheets/Slides/Gmail, web pages, Word, Excel and PowerPoint. You can change these at any time under Settings › Extensions &amp; plugins.">Aggiunge il pulsante «Anonimizza tutto» con rotellina categorie per Google Docs, Sheets, Slides, Gmail, pagine web, Word, Excel e PowerPoint. Modificabile in qualsiasi momento in Impostazioni › Estensioni e plugin.</p>
+                        <div class="addons-mini-grid">
+                            <label class="addon-mini-card"><input type="checkbox" id="addonWelcomeChrome"><span><strong>🌐 Google Chrome</strong><small data-en="Google Docs, Sheets, Slides, Gmail &amp; Web">Google Docs, Sheets, Slides, Gmail e Web</small></span></label>
+                            <label class="addon-mini-card"><input type="checkbox" id="addonWelcomeWord"><span><strong>📘 Microsoft Word</strong><small data-en="Paragraphs, tables, headers &amp; footers">Paragrafi, tabelle, intestazioni</small></span></label>
+                            <label class="addon-mini-card"><input type="checkbox" id="addonWelcomeExcel"><span><strong>📗 Microsoft Excel</strong><small data-en="Sheets while preserving formulas">Fogli preservando le formule</small></span></label>
+                            <label class="addon-mini-card"><input type="checkbox" id="addonWelcomePowerPoint"><span><strong>📙 Microsoft PowerPoint</strong><small data-en="All slides &amp; text boxes">Tutte le slide e caselle di testo</small></span></label>
+                        </div>
+                    </div>
+
                     <div class="toggle-row">
                         <label class="switch" for="enable_tooltips">
                             <input type="checkbox" id="enable_tooltips" checked>
@@ -490,14 +503,14 @@
                         </div>
                     </div>
                     <div class="option-grid option-grid-2">
-                        <label class="option"><input type="checkbox" id="enable_model_velvet" class="model-check"><span class="option-body"><span class="option-title" data-en="Velvet Privacy Filter <span class='tag'>text · ONNX Q4</span>">Velvet Privacy Filter <span class="tag">testo · ONNX Q4</span></span><span class="option-desc" data-en="Multilingual contextual language model (1.5B parameters, official ONNX Q4, low RAM): names, contacts, codes and secrets.">Modello linguistico contestuale multilingue (1,5 miliardi di parametri, ONNX Q4 ufficiale, bassa memoria): nomi, recapiti, codici e segreti.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_model_italian_ner" class="model-check"><span class="option-body"><span class="option-title" data-en="Italian NER XXL <span class='tag'>text · ONNX</span>">Italian NER XXL <span class="tag">testo · ONNX</span></span><span class="option-desc" data-en="Specialized Italian model (58 classes): health, justice, land registry, finance, professions and organizations.">Modello specialistico italiano (58 classi): sanità, giustizia, catasto, finanza, professioni ed enti.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_model_gliner2" class="model-check"><span class="option-body"><span class="option-title" data-en="GLiNER2-PII <span class='tag'>text · zero-shot</span>">GLiNER2-PII <span class="tag">testo · zero-shot</span></span><span class="option-desc" data-en="Multilingual PII model (31+ classes) running in parallel in ONNX. Strengthens complex documents and enables custom zero-shot categories.">Modello PII multilingue (31+ classi) in parallelo in ONNX. Rafforza i documenti complessi e abilita le categorie personalizzate zero-shot.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_ocr" class="model-check"><span class="option-body"><span class="option-title" data-en="OCR (RapidOCR PP-OCRv5 + EasyOCR) <span class='tag'>images</span>">OCR (RapidOCR PP-OCRv5 + EasyOCR) <span class="tag">immagini</span></span><span class="option-desc" data-en="Reads text in scans, photos and scanned PDFs so it can be masked (parallel ensemble or single engine, configurable under System).">Legge il testo di scansioni, fotografie e PDF scansionati per poterlo oscurare (ensemble parallelo o motore singolo, configurabile in Sistema).</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_faces" class="model-check"><span class="option-body"><span class="option-title" data-en="Face detection (YuNet) <span class='tag'>images</span>">Rilevamento volti (YuNet) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks faces and ID photos: <code>[VOLTO]</code>.">Individua e oscura volti e fototessere: <code>[VOLTO]</code>.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_signatures" class="model-check"><span class="option-body"><span class="option-title" data-en="Signature detection (YOLOS) <span class='tag'>images</span>">Rilevamento firme (YOLOS) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks handwritten signatures and initials: <code>[FIRMA]</code>.">Individua e oscura firme autografe e sigle: <code>[FIRMA]</code>.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_plate_vision" class="model-check"><span class="option-body"><span class="option-title" data-en="License plate detection (YOLOS) <span class='tag'>images</span>">Rilevamento targhe (YOLOS) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks vehicle license plates in photos: <code>[TARGA]</code>.">Individua e oscura le targhe dei veicoli nelle fotografie: <code>[TARGA]</code>.</span></span></label>
-                        <label class="option"><input type="checkbox" id="enable_regex" class="model-check"><span class="option-body"><span class="option-title" data-en="Deterministic rules <span class='tag'>RegEx</span>">Regole deterministiche <span class="tag">RegEx</span></span><span class="option-desc" data-en="Only data with a rigid format: tax codes, VAT numbers, IBANs and cards (with check digits), e-mails, +39 mobile numbers, plates, CIE, IP addresses and secret keys. Everything else is recognized by the models in context.">Solo i dati con formato rigido: codici fiscali, partite IVA, IBAN e carte (con verifica dei codici di controllo), e-mail, cellulari +39, targhe, CIE, indirizzi IP e chiavi segrete. Tutto il resto lo riconoscono i modelli nel contesto.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_model_velvet" class="model-check" checked><span class="option-body"><span class="option-title" data-en="Velvet Privacy Filter <span class='tag'>text · ONNX Q4</span>">Velvet Privacy Filter <span class="tag">testo · ONNX Q4</span></span><span class="option-desc" data-en="Multilingual contextual language model (1.5B parameters, official ONNX Q4, low RAM): names, contacts, codes and secrets.">Modello linguistico contestuale multilingue (1,5 miliardi di parametri, ONNX Q4 ufficiale, bassa memoria): nomi, recapiti, codici e segreti.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_model_italian_ner" class="model-check" checked><span class="option-body"><span class="option-title" data-en="Italian NER XXL <span class='tag'>text · ONNX</span>">Italian NER XXL <span class="tag">testo · ONNX</span></span><span class="option-desc" data-en="Specialized Italian model (58 classes): health, justice, land registry, finance, professions and organizations.">Modello specialistico italiano (58 classi): sanità, giustizia, catasto, finanza, professioni ed enti.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_model_gliner2" class="model-check" checked><span class="option-body"><span class="option-title" data-en="GLiNER2-PII <span class='tag'>text · zero-shot</span>">GLiNER2-PII <span class="tag">testo · zero-shot</span></span><span class="option-desc" data-en="Multilingual PII model (31+ classes) running in parallel in ONNX. Strengthens complex documents and enables custom zero-shot categories.">Modello PII multilingue (31+ classi) in parallelo in ONNX. Rafforza i documenti complessi e abilita le categorie personalizzate zero-shot.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_ocr" class="model-check" checked><span class="option-body"><span class="option-title" data-en="OCR (PP-OCRv5 + PP-OCRv6) <span class='tag'>images</span>">OCR (PP-OCRv5 + PP-OCRv6) <span class="tag">immagini</span></span><span class="option-desc" data-en="Reads text in scans, photos and scanned PDFs so it can be masked (parallel ensemble or single engine, configurable under System).">Legge il testo di scansioni, fotografie e PDF scansionati per poterlo oscurare (ensemble parallelo o motore singolo, configurabile in Sistema).</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_faces" class="model-check" checked><span class="option-body"><span class="option-title" data-en="Face detection (YuNet) <span class='tag'>images</span>">Rilevamento volti (YuNet) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks faces and ID photos: <code>[VOLTO]</code>.">Individua e oscura volti e fototessere: <code>[VOLTO]</code>.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_signatures" class="model-check" checked><span class="option-body"><span class="option-title" data-en="Signature detection (2 models) <span class='tag'>images</span>">Rilevamento firme (2 modelli) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks handwritten signatures and initials: <code>[FIRMA]</code>.">Individua e oscura firme autografe e sigle: <code>[FIRMA]</code>.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_plate_vision" class="model-check" checked><span class="option-body"><span class="option-title" data-en="License plate detection (2 models) <span class='tag'>images</span>">Rilevamento targhe (2 modelli) <span class="tag">immagini</span></span><span class="option-desc" data-en="Finds and masks vehicle license plates in photos: <code>[TARGA]</code>.">Individua e oscura le targhe dei veicoli nelle fotografie: <code>[TARGA]</code>.</span></span></label>
+                        <label class="option"><input type="checkbox" id="enable_regex" class="model-check" checked><span class="option-body"><span class="option-title" data-en="Deterministic rules <span class='tag'>RegEx</span>">Regole deterministiche <span class="tag">RegEx</span></span><span class="option-desc" data-en="Only data with a rigid format: tax codes, VAT numbers, IBANs and cards (with check digits), e-mails, +39 mobile numbers, plates, CIE, IP addresses and secret keys. Everything else is recognized by the models in context.">Solo i dati con formato rigido: codici fiscali, partite IVA, IBAN e carte (con verifica dei codici di controllo), e-mail, cellulari +39, targhe, CIE, indirizzi IP e chiavi segrete. Tutto il resto lo riconoscono i modelli nel contesto.</span></span></label>
                     </div>
                     <label class="option option-wide"><input type="checkbox" id="enable_system2"><span class="option-body"><span class="option-title" data-en="System 2: doubtful cases decided in context <span class='tag'>Qwen3.5 · local</span>">Sistema 2: casi dubbi decisi nel contesto <span class="tag">Qwen3.5 · locale</span></span><span class="option-desc" data-en="When the models are uncertain (e.g. «sub 3» in «Chapter 2 sub 3», a common word that looks like a surname), a small local language model reads the context and decides. It leaves data in clear only when it is sure it is not personal; otherwise it stays masked. It runs only on this computer and starts on demand.">Quando i modelli sono incerti (es. «sub 3» in «Capitolo 2 sub 3», una parola comune che sembra un cognome), un piccolo modello linguistico locale legge il contesto e decide. Lascia in chiaro solo ciò che è sicuro non sia personale; nel dubbio resta oscurato. Gira solo su questo computer e si avvia quando serve.</span></span></label>
                 </div>
@@ -510,29 +523,29 @@
                         </div>
                     </div>
                     <div class="option-grid option-grid-3">
-                        <label class="option"><input type="checkbox" id="censor_person" class="cat-check"><span class="option-body"><span class="option-title" data-en="First and last names">Nomi e cognomi</span><span class="option-desc"><code>[PERSONA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_profession" class="cat-check"><span class="option-body"><span class="option-title" data-en="Titles and professions">Titoli e professioni</span><span class="option-desc"><code>[PROFESSIONE/TITOLO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_address" class="cat-check"><span class="option-body"><span class="option-title" data-en="Addresses and places">Indirizzi e luoghi</span><span class="option-desc"><code>[INDIRIZZO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_cadastre" class="cat-check"><span class="option-body"><span class="option-title" data-en="Land registry data">Dati catastali</span><span class="option-desc"><code>[CATASTO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_cf_iva" class="cat-check"><span class="option-body"><span class="option-title" data-en="Tax codes and VAT numbers">Codici fiscali e partite IVA</span><span class="option-desc"><code>[COD.FISCALE/P.IVA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_email" class="cat-check"><span class="option-body"><span class="option-title" data-en="Email and certified email (PEC)">Email e PEC</span><span class="option-desc"><code>[EMAIL]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_phone" class="cat-check"><span class="option-body"><span class="option-title" data-en="Phone numbers and IMEI codes">Telefoni e codici IMEI</span><span class="option-desc"><code>[TELEFONO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_account" class="cat-check"><span class="option-body"><span class="option-title" data-en="IBANs, accounts and cards">IBAN, conti e carte</span><span class="option-desc"><code>[CONTO/CARTA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_financial" class="cat-check"><span class="option-body"><span class="option-title" data-en="Amounts and financial data">Importi e dati finanziari</span><span class="option-desc"><code>[IMPORTO/FINANZA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_date" class="cat-check"><span class="option-body"><span class="option-title" data-en="Dates and ages">Date ed età</span><span class="option-desc"><code>[DATA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_org" class="cat-check"><span class="option-body"><span class="option-title" data-en="Companies and organizations">Aziende ed enti</span><span class="option-desc"><code>[AZIENDA/ENTE]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_plates_docs" class="cat-check"><span class="option-body"><span class="option-title" data-en="License plates and ID documents">Targhe e documenti d'identità</span><span class="option-desc"><code>[TARGA/DOCUMENTO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_medical" class="cat-check"><span class="option-body"><span class="option-title" data-en="Health data (GDPR art. 9)">Dati sanitari (art. 9 GDPR)</span><span class="option-desc"><code>[DATO_SANITARIO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_medicine" class="cat-check"><span class="option-body"><span class="option-title" data-en="Medicines and therapies">Farmaci e terapie</span><span class="option-desc"><code>[FARMACO/TERAPIA]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_legal" class="cat-check"><span class="option-body"><span class="option-title" data-en="Judicial data (GDPR art. 10)">Dati giudiziari (art. 10 GDPR)</span><span class="option-desc"><code>[DATO_GIUDIZIARIO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_civil_status" class="cat-check"><span class="option-body"><span class="option-title" data-en="Marital status">Stato civile</span><span class="option-desc"><code>[STATO_CIVILE]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_secret" class="cat-check"><span class="option-body"><span class="option-title" data-en="Passwords, PINs and keys">Password, PIN e chiavi</span><span class="option-desc"><code>[SEGRETO]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_url" class="cat-check"><span class="option-body"><span class="option-title" data-en="IP and MAC addresses, URLs">Indirizzi IP, MAC e URL</span><span class="option-desc"><code>[URL]</code></span></span></label>
-                        <label class="option"><input type="checkbox" id="censor_custom" class="cat-check"><span class="option-body"><span class="option-title" data-en="Custom categories (zero-shot)">Categorie personalizzate (zero-shot)</span><span class="option-desc"><code>[DATO_PERSONALIZZATO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_person" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="First and last names">Nomi e cognomi</span><span class="option-desc"><code>[PERSONA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_profession" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Titles and professions">Titoli e professioni</span><span class="option-desc"><code>[PROFESSIONE/TITOLO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_address" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Addresses and places">Indirizzi e luoghi</span><span class="option-desc"><code>[INDIRIZZO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_cadastre" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Land registry data">Dati catastali</span><span class="option-desc"><code>[CATASTO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_cf_iva" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Tax codes and VAT numbers">Codici fiscali e partite IVA</span><span class="option-desc"><code>[COD.FISCALE/P.IVA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_email" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Email and certified email (PEC)">Email e PEC</span><span class="option-desc"><code>[EMAIL]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_phone" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Phone numbers and IMEI codes">Telefoni e codici IMEI</span><span class="option-desc"><code>[TELEFONO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_account" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="IBANs, accounts and cards">IBAN, conti e carte</span><span class="option-desc"><code>[CONTO/CARTA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_financial" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Amounts and financial data">Importi e dati finanziari</span><span class="option-desc"><code>[IMPORTO/FINANZA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_date" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Dates and ages">Date ed età</span><span class="option-desc"><code>[DATA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_org" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Companies and organizations">Aziende ed enti</span><span class="option-desc"><code>[AZIENDA/ENTE]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_plates_docs" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="License plates and ID documents">Targhe e documenti d'identità</span><span class="option-desc"><code>[TARGA/DOCUMENTO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_medical" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Health data (GDPR art. 9)">Dati sanitari (art. 9 GDPR)</span><span class="option-desc"><code>[DATO_SANITARIO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_medicine" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Medicines and therapies">Farmaci e terapie</span><span class="option-desc"><code>[FARMACO/TERAPIA]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_legal" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Judicial data (GDPR art. 10)">Dati giudiziari (art. 10 GDPR)</span><span class="option-desc"><code>[DATO_GIUDIZIARIO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_civil_status" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Marital status">Stato civile</span><span class="option-desc"><code>[STATO_CIVILE]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_secret" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Passwords, PINs and keys">Password, PIN e chiavi</span><span class="option-desc"><code>[SEGRETO]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_url" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="IP and MAC addresses, URLs">Indirizzi IP, MAC e URL</span><span class="option-desc"><code>[URL]</code></span></span></label>
+                        <label class="option"><input type="checkbox" id="censor_custom" class="cat-check" checked><span class="option-body"><span class="option-title" data-en="Custom categories (zero-shot)">Categorie personalizzate (zero-shot)</span><span class="option-desc"><code>[DATO_PERSONALIZZATO]</code></span></span></label>
                     </div>
                     <div class="field" style="margin-top: 14px;">
                         <label for="custom_pii_labels" data-en="Custom categories to detect with GLiNER2-PII (comma-separated)">Categorie personalizzate da rilevare con GLiNER2-PII (separate da virgola)</label>
-                        <input type="text" id="custom_pii_labels" class="input" maxlength="500" spellcheck="false" placeholder="es. numero pratica, codice cliente, nome progetto, numero lotto" data-en-placeholder="e.g. case number, customer code, project name, batch number">
+                        <input type="text" id="custom_pii_labels" class="input" maxlength="1300" spellcheck="false" placeholder="es. numero pratica, codice cliente, nome progetto, numero lotto" data-en-placeholder="e.g. case number, customer code, project name, batch number">
                         <div class="hint" data-en="Optional: enter up to 20 custom entity types in plain language (Italian or English). Detected values are masked as <code>[DATO_PERSONALIZZATO]</code> and restored via the Vault. Requires GLiNER2-PII enabled.">Facoltativo: inserisci fino a 20 tipi di dato personalizzati in linguaggio naturale (italiano o inglese). Vengono oscurati come <code>[DATO_PERSONALIZZATO]</code> e ripristinati dal Vault. Richiede GLiNER2-PII attivo.</div>
                     </div>
                 </div>
@@ -814,6 +827,84 @@
                 </div>
               </div>
 
+              <!-- ---------------------------------------------------- Estensioni e plugin -->
+              <div class="settings-pane" data-pane="addons">
+                <div class="pane-head">
+                    <h2 data-en="Extensions &amp; plugins">Estensioni e plugin</h2>
+                    <p data-en="Install or remove the Google Chrome extension (Google Docs, Sheets, Slides, Gmail, Forms, Keep, Calendar and any web page) and the Microsoft Word, Excel and PowerPoint plugins. Everything runs 100% locally through this Germano AI.">Installa o rimuovi l'estensione Google Chrome (Google Docs, Sheets, Slides, Gmail, Moduli, Keep, Calendar e qualsiasi pagina web) e i plugin Microsoft Word, Excel e PowerPoint. Tutto lavora al 100% in locale passando da questo Germano AI.</p>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3 class="panel-title" data-en="Choose extensions and plugins to install">Scegli estensioni e plugin da installare</h3>
+                            <p class="panel-desc" data-en="Each add-on includes a big «Anonymize all» button, a «Selection only» button, 1-click «Restore» and a configurable ⚙️ gear to pick which of the 19 data categories to mask (respecting the PA profile when enabled).">Ogni add-on include il pulsante «Anonimizza tutto», «Solo selezione», «Ripristina» in 1 clic e la rotellina ⚙️ per scegliere quali delle 19 categorie di dati oscurare (rispettando il profilo PA quando attivo).</p>
+                        </div>
+                    </div>
+                    <div class="addons-list" id="addonsSettingsList">
+                        <div class="addon-row">
+                            <label class="switch" for="addonSetChrome"><input type="checkbox" id="addonSetChrome"><span class="switch-track"></span></label>
+                            <div class="addon-row-body">
+                                <div class="addon-row-head"><strong>🌐 Google Chrome / Edge</strong><span class="badge" id="addonBadgeChrome">—</span></div>
+                                <p class="restore-desc" data-en="Supports Google Docs, Google Sheets, Google Slides, Gmail, Forms, Keep, Calendar, Drive and any website or AI chat.">Supporta Google Docs, Google Sheets, Google Slides, Gmail, Moduli, Keep, Calendar, Drive e qualsiasi sito web o chat AI.</p>
+                            </div>
+                        </div>
+                        <div class="addon-row">
+                            <label class="switch" for="addonSetWord"><input type="checkbox" id="addonSetWord"><span class="switch-track"></span></label>
+                            <div class="addon-row-body">
+                                <div class="addon-row-head"><strong>📘 Microsoft Word</strong><span class="badge" id="addonBadgeWord">—</span></div>
+                                <p class="restore-desc" data-en="Adds the «Germano AI» group on the Home ribbon: anonymizes paragraphs, tables, headers and footers while preserving formatting.">Aggiunge il gruppo «Germano AI» nella scheda Home: anonimizza paragrafi, tabelle, intestazioni e piè di pagina preservando la formattazione.</p>
+                            </div>
+                        </div>
+                        <div class="addon-row">
+                            <label class="switch" for="addonSetExcel"><input type="checkbox" id="addonSetExcel"><span class="switch-track"></span></label>
+                            <div class="addon-row-body">
+                                <div class="addon-row-head"><strong>📗 Microsoft Excel</strong><span class="badge" id="addonBadgeExcel">—</span></div>
+                                <p class="restore-desc" data-en="Anonymizes text cells in the active sheet or entire workbook while leaving all Excel formulas (=...) untouched.">Anonimizza le celle testuali del foglio attivo o dell'intera cartella preservando intatte tutte le formule Excel (=...).</p>
+                            </div>
+                        </div>
+                        <div class="addon-row">
+                            <label class="switch" for="addonSetPowerPoint"><input type="checkbox" id="addonSetPowerPoint"><span class="switch-track"></span></label>
+                            <div class="addon-row-body">
+                                <div class="addon-row-head"><strong>📙 Microsoft PowerPoint</strong><span class="badge" id="addonBadgePowerPoint">—</span></div>
+                                <p class="restore-desc" data-en="Anonymizes text boxes across all slides of the presentation with 1-click restore.">Anonimizza le caselle di testo in tutte le diapositive della presentazione con ripristino in 1 clic.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mode-foot">
+                        <span class="modal-msg" id="addonsApplyMsg" aria-live="polite"></span>
+                        <button type="button" class="btn btn-primary" id="btnAddonsApply" data-en="Apply">Applica</button>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="panel">
+                        <div class="panel-header panel-header-tight">
+                            <h3 class="panel-title" data-en="Google Chrome setup">Configurazione Google Chrome</h3>
+                        </div>
+                        <p class="restore-desc" data-en="Enable Google Chrome above, then open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and pick this folder:">Attiva Google Chrome qui sopra, poi apri <code>chrome://extensions</code>, attiva la <strong>Modalità sviluppatore</strong>, clicca <strong>Carica estensione non pacchettizzata</strong> e scegli questa cartella:</p>
+                        <div class="endpoint" style="margin:10px 0;">
+                            <div class="endpoint-label" data-en="Extension folder">Cartella estensione</div>
+                            <div class="endpoint-value"><code id="addonChromePath">—</code><button type="button" class="btn-icon" id="btnAddonCopyChrome" title="Copia" aria-label="Copia percorso"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnAddonOpenChrome" data-en="Open folder">Apri cartella</button>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-header panel-header-tight">
+                            <h3 class="panel-title" data-en="Microsoft Office local bridge">Bridge locale Microsoft Office</h3>
+                        </div>
+                        <p class="restore-desc" data-en="Office add-ins run 100% locally via the loopback HTTPS bridge (no VBA macros, no cloud). If Office asks to trust the local certificate, click below once:">I plugin Office lavorano al 100% in locale tramite il listener HTTPS loopback (zero macro VBA, zero cloud). Se Office chiede di fidarsi del certificato locale, clicca una volta qui sotto:</p>
+                        <div class="hint" id="addonOfficeHttpsStatus" style="margin:10px 0;">—</div>
+                        <div class="btn-row" style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btnAddonTrustCert" data-en="Trust local certificate">Installa certificato locale</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btnAddonOpenOffice" data-en="Open manifests folder">Apri cartella manifesti</button>
+                        </div>
+                        <p class="hint" style="margin-top:10px;" data-en="Installer CLI flags: <code>--install-chrome</code>, <code>--install-word</code>, <code>--install-excel</code>, <code>--install-powerpoint</code>, <code>--install-office</code>, <code>--install-all-addons</code>.">Flag CLI installer: <code>--install-chrome</code>, <code>--install-word</code>, <code>--install-excel</code>, <code>--install-powerpoint</code>, <code>--install-office</code>, <code>--install-all-addons</code>.</p>
+                    </div>
+                </div>
+              </div>
+
               <!-- ---------------------------------------------------- Sistema e registro -->
               <div class="settings-pane" data-pane="system">
                 <div class="pane-head">
@@ -834,23 +925,15 @@
                                     <option value="gpu" data-en="NVIDIA graphics card (CUDA)">Scheda video NVIDIA (CUDA)</option>
                                 </select>
                             </div>
-                            <div class="field">
-                                <label for="precision" data-en="Precision of the main model (PyTorch fallback)">Precisione del modello principale (ripiego PyTorch)</label>
-                                <select id="precision" class="input">
-                                    <option value="auto" data-en="Automatic (FP32 with at least 12 GB of RAM, otherwise BF16)">Automatica (FP32 con almeno 12 GB di RAM, altrimenti BF16)</option>
-                                    <option value="fp32" data-en="FP32 – faster (about 5.5 GB of RAM)">FP32 – più veloce (circa 5,5 GB di RAM)</option>
-                                    <option value="bf16" data-en="BF16 – half the memory (about 2.8 GB), slower on older processors">BF16 – metà memoria (circa 2,8 GB), più lenta sui processori meno recenti</option>
-                                </select>
-                                <div class="hint" data-en="With the default Privacy Filter ONNX Q4, RAM usage is already ~645 MB. This setting applies only if falling back to PyTorch on the next engine start.">Con il Privacy Filter ONNX Q4 predefinito il consumo di memoria è già ~645 MB. Questa impostazione vale solo come ripiego PyTorch al prossimo avvio.</div>
-                            </div>
+                            <select id="precision" hidden aria-hidden="true"><option value="auto">auto</option><option value="fp32">fp32</option><option value="bf16">bf16</option></select>
                             <div class="field">
                                 <label for="ocr_mode" data-en="OCR engine for scans and images">Motore OCR per scansioni e immagini</label>
                                 <select id="ocr_mode" class="input">
-                                    <option value="ensemble" data-en="Ensemble RapidOCR PP-OCRv5 + EasyOCR (highest accuracy, recommended)">Ensemble RapidOCR PP-OCRv5 + EasyOCR (massima accuratezza, consigliato)</option>
-                                    <option value="rapidocr" data-en="RapidOCR PP-OCRv5 only (ONNX, 4.5× faster)">Solo RapidOCR PP-OCRv5 (ONNX, 4,5× più veloce)</option>
-                                    <option value="easyocr" data-en="EasyOCR only (legacy compatibility)">Solo EasyOCR (compatibilità)</option>
+                                    <option value="ensemble" data-en="Ensemble PP-OCRv5 + PP-OCRv6 with code verification (highest accuracy, recommended)">Ensemble PP-OCRv5 + PP-OCRv6 con verifica dei codici (massima accuratezza, consigliato)</option>
+                                    <option value="rapidocr" data-en="PP-OCRv5 only (fastest)">Solo PP-OCRv5 (il più veloce)</option>
+                                    <option value="secondario" data-en="PP-OCRv6 small only (second engine)">Solo PP-OCRv6 small (secondo motore)</option>
                                 </select>
-                                <div class="hint" data-en="Ensemble runs RapidOCR PP-OCRv5 and EasyOCR in parallel and merges every detected text box for maximum PII recall on scans and photos.">L'ensemble esegue RapidOCR PP-OCRv5 ed EasyOCR in parallelo e unisce i riquadri trovati per la massima copertura dei dati personali su scansioni e foto.</div>
+                                <div class="hint" data-en="The ensemble runs two readers of different generations (PP-OCRv5 and PP-OCRv6) and merges their text boxes; lines with codes (tax code, IBAN, plates) are read again by a third recognizer. Everything runs in ONNX Runtime.">L'ensemble esegue due lettori di generazioni diverse (PP-OCRv5 e PP-OCRv6) e unisce i riquadri trovati; le righe con codici (codice fiscale, IBAN, targhe) vengono rilette da un terzo riconoscitore. Tutto in ONNX Runtime.</div>
                             </div>
                             <div class="field">
                                 <label for="file_timeout_minutes" data-en="Maximum time per document (minutes)">Tempo massimo per documento (minuti)</label>
@@ -965,7 +1048,7 @@
                     </div>
                     <p class="panel-desc" data-en="Germano AI protects personal data before they reach artificial intelligence services: everything is analyzed on this computer, with local models, 100% offline. The AI Harness, the Proxy, the Remote Control and the file processing all use the same engine and the same Vault.">Germano AI protegge i dati personali prima che arrivino ai servizi di intelligenza artificiale: tutto viene analizzato su questo computer, con modelli locali, 100% offline. L'Harness AI, il Proxy, il Remote Control e l'elaborazione dei file usano lo stesso motore e lo stesso Vault.</p>
                     <div class="net-summary about-facts">
-                        <div class="net-item"><div class="net-item-label" data-en="Version">Versione</div><div class="net-item-value">{{ version }}</div><div class="net-item-sub" data-en="3-model ONNX text ensemble + custom zero-shot categories, OCR ensemble (RapidOCR PP-OCRv5 + EasyOCR) and Audio ensemble (Parakeet TDT v3 + Whisper)">Ensemble testo a 3 modelli ONNX + categorie personalizzate zero-shot, OCR ensemble (RapidOCR PP-OCRv5 + EasyOCR) e Audio ensemble (Parakeet TDT v3 + Whisper)</div></div>
+                        <div class="net-item"><div class="net-item-label" data-en="Version">Versione</div><div class="net-item-value">{{ version }}</div><div class="net-item-sub" data-en="3-model ONNX text ensemble + custom zero-shot categories, OCR ensemble (PP-OCRv5 + PP-OCRv6) and Audio ensemble (Parakeet TDT v3 + Whisper)">Ensemble testo a 3 modelli ONNX + categorie personalizzate zero-shot, OCR ensemble (PP-OCRv5 + PP-OCRv6) e Audio ensemble (Parakeet TDT v3 + Whisper)</div></div>
                         <div class="net-item"><div class="net-item-label" data-en="License">Licenza</div><div class="net-item-value">GNU GPL v3</div><div class="net-item-sub">germano.ai</div></div>
                         <div class="net-item"><div class="net-item-label" data-en="Updates">Aggiornamenti</div><div class="net-item-value">download.germano.ai</div><div class="net-item-sub" data-en="the only update source">l'unica fonte degli aggiornamenti</div></div>
                     </div>

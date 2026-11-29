@@ -1,4 +1,4 @@
-"""Germano AI v1.10 - launcher come APPLICAZIONE DESKTOP (niente finestra nera di console, niente browser con barra URL).
+"""Germano AI v2.00 - launcher come APPLICAZIONE DESKTOP (niente finestra nera di console, niente browser con barra URL).
 
 NON cambia l'architettura: avvia lo stesso server Flask (server.py) o il pannello del client (client_ui.py) in un
 sottoprocesso, attende che sia pronto e apre l'interfaccia in una FINESTRA DEDICATA, con la X rossa e titolo/icona
@@ -367,10 +367,38 @@ def _terminate_tree(psutil, proc):
             pass
 
 
+def _local_headers():
+    """2.00: intestazione con il segreto di sessione locale del Germano che usa questa cartella dati (vuota se il
+    segreto non e' attivo). Il file sta nella cartella dati dell'utente: lo legge solo chi e' lo stesso utente."""
+    try:
+        with open(os.path.join(DATA_DIR, "state", "local_session.json"), "r", encoding="utf-8") as f:
+            secret = str((json.load(f) or {}).get("secret") or "")
+    except (OSError, ValueError):
+        secret = ""
+    return {"X-Germano-Local": secret} if secret else {}
+
+
+def _entry_url(port):
+    """Indirizzo della Dashboard per la finestra. Con il segreto di sessione locale attivo porta un biglietto monouso
+    (60 secondi) che il server scambia con il cookie della finestra: il segreto non passa mai dalla riga di comando."""
+    url = f"http://127.0.0.1:{port}/"
+    headers = _local_headers()
+    if not headers:
+        return url
+    try:
+        req = urllib.request.Request(url + "api/local/ticket", data=b"{}", method="POST",
+                                     headers=dict(headers, **{"Content-Type": "application/json"}))
+        with _OPENER.open(req, timeout=10) as r:
+            ticket = str(json.loads(r.read().decode("utf-8")).get("ticket") or "")
+    except (OSError, ValueError):
+        ticket = ""
+    return url + ("?k=" + ticket if ticket else "")
+
+
 def _stop_server_http(port):
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/stop", data=b"{}", method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=dict(_local_headers(), **{"Content-Type": "application/json"}))
         _OPENER.open(req, timeout=20).read()
     except OSError:
         pass
@@ -556,7 +584,8 @@ def _addresses(port):
     st, end = {}, time.time() + 15
     while True:
         try:
-            with _OPENER.open(f"http://127.0.0.1:{port}/api/mode", timeout=15) as r:
+            with _OPENER.open(urllib.request.Request(f"http://127.0.0.1:{port}/api/mode", headers=_local_headers()),
+                              timeout=15) as r:
                 st = json.loads(r.read().decode("utf-8"))
         except (OSError, ValueError):
             return lines
@@ -730,7 +759,7 @@ def _running_instance(default_port, psutil):
 def _open_existing(port):
     """Germano e' gia' attivo senza finestra: si apre solo una finestra sulla sua Dashboard (chiuderla non lo ferma),
     invece di avviare un secondo server sulla stessa cartella dati."""
-    url = f"http://127.0.0.1:{port}/"
+    url = _entry_url(port)
     browser = _find_browser()
     log(f"Germano senza finestra gia' attivo sulla porta {port}: " + ("apro una finestra." if browser else "avviso."))
     if browser:
@@ -749,6 +778,37 @@ def main():
         return _uninstall()
     if "--stop" in FLAGS:
         return _stop_running()
+    _addon_flags = [a for a in FLAGS if a in (
+        "--install-chrome", "--install-word", "--install-excel", "--install-powerpoint",
+        "--install-office", "--install-all-addons",
+        "--uninstall-chrome", "--uninstall-word", "--uninstall-excel", "--uninstall-powerpoint",
+        "--uninstall-office", "--uninstall-all-addons", "--addons-status",
+    )]
+    if _addon_flags:
+        mod_path = os.path.join(APP_DIR, "addons_manager.py" if IS_CLIENT else os.path.join("germano", "addons_manager.py"))
+        if not os.path.isfile(mod_path):
+            print("Modulo gestione estensioni non trovato.", file=sys.stderr)
+            return 1
+        spec = importlib.util.spec_from_file_location("_germano_addons_cli", mod_path)
+        gaddons = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gaddons)
+        sel = gaddons.parse_cli_flags(_addon_flags)
+        tech_arg = None if PORTABLE else TECH_DIR
+        ed = "client" if IS_CLIENT else "suite"
+        hp = 8360 if IS_CLIENT else 8181
+        if sel:
+            res = gaddons.apply_selection(sel, edition=ed, program_dir=APP_DIR, tech_dir=tech_arg, http_port=hp)
+            for k in gaddons.ADDON_KEYS:
+                it = res["items"][k]
+                print(f"  {k:10s}: {'installato' if it['installed'] else 'non installato'}"
+                      + (f" ({it['path']})" if it["path"] else ""))
+            return 0 if res.get("ok") else 1
+        st = gaddons.get_status(edition=ed, program_dir=APP_DIR, tech_dir=tech_arg, http_port=hp)
+        for k in gaddons.ADDON_KEYS:
+            it = st["items"][k]
+            print(f"  {k:10s}: {'installato' if it['installed'] else 'non installato'}"
+                  + (f" ({it['path']})" if it["path"] else ""))
+        return 0
     sys.path.insert(0, APP_DIR)
     existing = _headless_running()
     if existing:
@@ -827,7 +887,7 @@ def main():
         if not _wait_server(port, srv):
             _message("Germano AI non è riuscito ad avviarsi. Dettagli nel file:\n" + SERVER_LOG)
             return 1
-        url = f"http://127.0.0.1:{port}/"
+        url = _entry_url(port)
         if HEADLESS:
             result = _run_headless(port, srv, T("Germano AI attivo senza finestra (--no-browser).",
                                                 "Germano AI running without a window (--no-browser)."))

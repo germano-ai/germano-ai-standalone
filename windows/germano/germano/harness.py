@@ -1,8 +1,16 @@
 """CLI di AI eseguite da Germano: Harness AI di questo computer e AI condivise con i computer della rete.
 
-Il server esegue la CLI senza strumenti (nessun comando, nessun file), con il prompt sullo standard input e con il
-Proxy locale di Germano come indirizzo del servizio: verso il cloud esce solo testo anonimizzato, la risposta torna
-con i dati originali e, se il motore non e' attivo, il Proxy blocca la richiesta (nessun dato esce in chiaro).
+Di serie il server esegue la CLI senza strumenti (nessun comando, nessun file), con il prompt sullo standard input
+e con il Proxy locale di Germano come indirizzo del servizio: verso il cloud esce solo testo anonimizzato, la risposta
+torna con i dati originali e, se il motore non e' attivo, il Proxy blocca la richiesta (nessun dato esce in chiaro).
+
+Predefiniti chiusi anche su questo computer (2.00, rilievo INT-01). Fino alla 1.10 l'Harness locale partiva con gli
+strumenti della CLI attivi e i permessi saltati («YOLO»): il testo della richiesta era protetto, ma shell, file e rete
+della CLI girano come l'utente e NON passano dal Proxy (un allegato con istruzioni ostili poteva far leggere e
+spedire il Vault). Ora i predefiniti sono «restricted» + nessuno strumento (Claude Code) e «strict» (agy). La
+modalita' permissiva resta possibile solo come scelta esplicita dal selettore Parametri, vale per la sola richiesta
+successiva (l'interfaccia non la salva e la azzera dopo l'invio) ed e' vietata (403) con il profilo PA o con le
+impostazioni bloccate dall'amministratore.
 
 Due profili per Claude Code:
 - condiviso (PROFILES, client della rete): --bare, solo con la chiave ANTHROPIC_API_KEY del server; le CLI condivise
@@ -138,7 +146,6 @@ CLAUDE_MODELS = ("default", "fable", "opus", "sonnet", "haiku",
 #   haiku 5.x: low..high; claude-haiku-4-5 e modelli 3.x/4.5: nessuno sforzo);
 # - Antigravity CLI --effort dipende esattamente dalle varianti dichiarate da «agy models» per ogni modello base
 #   (es. gemini-4-neon: low..xhigh; gemini-3.8-flash/claude-opus-5-5: low..high; gpt-oss-120b/orchestrator: nessuno).
-CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE_PERMISSION_MODES = ("acceptEdits", "plan", "dontAsk", "bypassPermissions")
 AGY_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 AGY_PERMISSION_MODES = ("auto", "accept-edits", "plan")
@@ -342,8 +349,10 @@ def _claude_effort_spec(model):
 def param_schema_for(tool_id, local=False, model=None, catalog=None):
     """Schema dei parametri per il selettore dell'Harness, adattato al modello scelto: campi con etichette e note
     IT/EN, valori ammessi e predefiniti effettivi. Su questo computer (local=True) Claude Code e Antigravity CLI
-    partono al massimo sforzo reale del modello scelto e in modalita' YOLO (sempre disattivabili dal selettore).
-    Dalla rete (local=False) i campi «local_only» non compaiono mai e validate_params li rifiuta con 403."""
+    partono al massimo sforzo reale del modello scelto e con il profilo CHIUSO (nessuno strumento, nessun permesso
+    saltato): le opzioni permissive compaiono nel selettore ma vanno scelte ogni volta.
+    Dalla rete (local=False) i campi «local_only» non compaiono mai e validate_params li rifiuta con 403; lo stesso
+    con il profilo PA o le impostazioni bloccate (il server passa local=False allo schema)."""
     fields = []
     if tool_id == "claude-code":
         effs, eff_def = _claude_effort_spec(model)
@@ -357,26 +366,29 @@ def param_schema_for(tool_id, local=False, model=None, catalog=None):
             )
         fields.extend([
             {"key": "permission_mode", "type": "enum",
-             "values": ["restricted", "default"] + list(CLAUDE_PERMISSION_MODES), "default": "bypassPermissions",
-             "local_only": True,
+             "values": ["restricted", "default"] + list(CLAUDE_PERMISSION_MODES), "default": "restricted",
+             "local_only": True, "danger": True,
              "it": "Permessi", "en": "Permissions",
-             "note_it": "Predefinito locale: bypassPermissions (yolo). Scegli «restricted» per riattivare il profilo "
-                        "chiuso (--restricted); «default» usa il comportamento base della CLI.",
-             "note_en": "Local default: bypassPermissions (yolo). Pick «restricted» to re-enable the safe profile "
-                        "(--restricted); «default» uses the CLI's built-in default."},
-            {"key": "skip_permissions", "type": "bool", "default": True, "local_only": True, "danger": True,
+             "note_it": "Predefinito: restricted (profilo chiuso, --restricted). Gli altri valori valgono solo per "
+                        "la prossima richiesta e non vengono ricordati; «default» usa il comportamento base della CLI.",
+             "note_en": "Default: restricted (safe profile, --restricted). Other values apply to the next request "
+                        "only and are never remembered; «default» uses the CLI's built-in default."},
+            {"key": "skip_permissions", "type": "bool", "default": False, "local_only": True, "danger": True,
              "it": "Salta i permessi (YOLO)", "en": "Skip permissions (YOLO)",
-             "note_it": "--dangerously-skip-permissions: attivo di default su questo computer (disattivabile qui). "
-                        "Mai consentito dalla rete (403).",
-             "note_en": "--dangerously-skip-permissions: enabled by default on this computer (toggle off here). "
-                        "Never allowed from the network (403)."},
-            {"key": "tools_mode", "type": "enum", "values": ["none", "default"], "default": "default",
+             "note_it": "--dangerously-skip-permissions: spento di serie. Vale solo per la prossima richiesta. Gli "
+                        "strumenti della CLI NON passano dal Proxy di Germano. Mai consentito dalla rete, con il "
+                        "profilo PA o con le impostazioni bloccate (403).",
+             "note_en": "--dangerously-skip-permissions: off by default. Applies to the next request only. CLI tools "
+                        "do NOT go through the Germano Proxy. Never allowed from the network, with the PA profile or "
+                        "with locked settings (403)."},
+            {"key": "tools_mode", "type": "enum", "values": ["none", "default"], "default": "none",
              "local_only": True, "danger": True,
              "it": "Strumenti della CLI", "en": "CLI tools",
-             "note_it": "«default» abilita gli strumenti della CLI su questo computer; «none» = --tools \"\" (solo "
-                        "testo). Dalla rete resta sempre solo testo.",
-             "note_en": "«default» enables CLI tools on this computer; «none» = --tools \"\" (text only). From the "
-                        "network it always stays text only."},
+             "note_it": "Predefinito «none» = --tools \"\" (solo testo). «default» abilita gli strumenti della CLI su "
+                        "questo computer per la prossima richiesta: shell, file e rete girano come te e non passano "
+                        "dal Proxy.",
+             "note_en": "Default «none» = --tools \"\" (text only). «default» enables the CLI tools on this computer "
+                        "for the next request: shell, files and network run as you and bypass the Proxy."},
             {"key": "max_turns", "type": "int", "min": 1, "max": 50, "default": None,
              "it": "Turni massimi", "en": "Max turns",
              "note_it": "--max-turns (vuoto = nessun limite imposto da Germano).",
@@ -398,19 +410,19 @@ def param_schema_for(tool_id, local=False, model=None, catalog=None):
             )
         fields.extend([
             {"key": "permission_mode", "type": "enum",
-             "values": ["strict", "default"] + list(AGY_PERMISSION_MODES), "default": "auto",
+             "values": ["strict", "default"] + list(AGY_PERMISSION_MODES), "default": "strict",
              "local_only": True, "danger": True,
              "it": "Modalita' esecuzione", "en": "Execution mode",
-             "note_it": "Predefinito locale: auto (--mode auto, YOLO). Scegli «strict» (e disattiva Salta i permessi) "
-                        "per negare tutti gli strumenti (solo testo).",
-             "note_en": "Local default: auto (--mode auto, YOLO). Pick «strict» (and turn off Skip permissions) to "
-                        "deny every tool (text only)."},
-            {"key": "skip_permissions", "type": "bool", "default": True, "local_only": True, "danger": True,
+             "note_it": "Predefinito: strict (tutti gli strumenti negati, solo testo). Gli altri valori valgono solo "
+                        "per la prossima richiesta e non vengono ricordati.",
+             "note_en": "Default: strict (every tool denied, text only). Other values apply to the next request only "
+                        "and are never remembered."},
+            {"key": "skip_permissions", "type": "bool", "default": False, "local_only": True, "danger": True,
              "it": "Salta i permessi (YOLO)", "en": "Skip permissions (YOLO)",
-             "note_it": "--dangerously-skip-permissions: attivo di default su questo computer. Attenzione: agy parla "
-                        "direttamente con Google senza Proxy; disattiva qui e scegli «strict» per la modalita' solo testo.",
-             "note_en": "--dangerously-skip-permissions: enabled by default on this computer. Note: agy talks directly "
-                        "to Google without the Proxy; turn off here and pick «strict» for text-only mode."},
+             "note_it": "--dangerously-skip-permissions: spento di serie; vale solo per la prossima richiesta. "
+                        "Attenzione: agy parla direttamente con Google senza Proxy e i suoi strumenti girano come te.",
+             "note_en": "--dangerously-skip-permissions: off by default; applies to the next request only. Note: agy "
+                        "talks directly to Google without the Proxy and its tools run as you."},
         ])
     if not local:
         fields = [f for f in fields if not f.get("local_only")]
@@ -428,11 +440,28 @@ def _default_params(tool_id, local=False, model=None, catalog=None):
     return out
 
 
-def validate_params(tool_id, raw, local=False, model=None, catalog=None):
+def is_permissive(tool_id, params):
+    """True se i parametri sbloccano strumenti o permessi della CLI (modalita' permissiva, «YOLO»)."""
+    p = params or {}
+    closed = "strict" if tool_id == "agy" else "restricted"
+    return bool(p.get("skip_permissions") or p.get("tools_mode", "none") != "none"
+                or p.get("permission_mode", closed) != closed)
+
+
+def validate_params(tool_id, raw, local=False, model=None, catalog=None, policy_locked=False):
     """Parametri validati con whitelist esatta di chiavi e valori relativi al modello scelto, range numerici e
     _MODEL_RE per i nomi dei modelli, partendo dai predefiniti dello schema. Idempotente: conserva esplicitamente
     gli override come effort='default' o skip_permissions=False cosi' una seconda chiamata non ripristina i
-    predefiniti. Le opzioni locali sono sempre vietate dalla rete: ParamsForbidden (403)."""
+    predefiniti. Le opzioni locali sono sempre vietate dalla rete: ParamsForbidden (403). `policy_locked` (profilo PA
+    o lock_settings, 2.00): anche su questo computer le opzioni permissive sono vietate con ParamsForbidden."""
+    out = _validate_params(tool_id, raw, local, model, catalog)
+    if local and policy_locked and is_permissive(tool_id, out):
+        raise ParamsForbidden("Strumenti e permessi della CLI non si possono sbloccare con il profilo PA o con le "
+                              "impostazioni bloccate dall'amministratore: passa al profilo PD nelle Impostazioni.")
+    return out
+
+
+def _validate_params(tool_id, raw, local=False, model=None, catalog=None):
     out = _default_params(tool_id, local=local, model=model, catalog=catalog)
     if raw is None or raw == {}:
         return out
@@ -582,11 +611,10 @@ def agy_workdir():
 
 
 def agy_allow_tools(params, local=False):
-    """True se Antigravity CLI su questo computer ha strumenti/permessi sbloccati (modalita' YOLO locale)."""
+    """True se Antigravity CLI su questo computer ha strumenti/permessi sbloccati (scelta esplicita della richiesta)."""
     if not local:
         return False
-    prm = params or {}
-    return bool(prm.get("skip_permissions") or prm.get("permission_mode", "strict") != "strict")
+    return is_permissive("agy", params)
 
 
 def agy_settings_file(allow_tools=False):
@@ -609,18 +637,18 @@ def profile(tool_id, local=False):
     return (LOCAL_PROFILES if local else PROFILES).get(tool_id)
 
 
-def command_line(tool_id, exe, model=None, local=False, params=None, catalog=None):
+def command_line(tool_id, exe, model=None, local=False, params=None, catalog=None, policy_locked=False):
     """(profilo, argomenti) dell'esecuzione in streaming; profilo None se la CLI non e' eseguibile. Solo argomenti
     fissi, il file delle impostazioni di Germano, il modello validato e i parametri validati (whitelist) relativi
     al modello scelto: il testo passa dallo standard input. Con skip_permissions, permessi diversi da «restricted»
-    o strumenti sbloccati (solo in locale) --restricted viene omesso; su agy in locale YOLO passa --mode auto e
-    --dangerously-skip-permissions."""
+    o strumenti sbloccati (solo in locale, solo se scelti per questa richiesta) --restricted viene omesso; su agy
+    passano --mode e --dangerously-skip-permissions. `policy_locked`: vedi validate_params."""
     prof = profile(tool_id, local)
     if not prof or not prof.get("stream_args") or not valid_model(model):
         return None, []
     if model == "default":
         model = None
-    params = validate_params(tool_id, params, local, model=model, catalog=catalog)
+    params = validate_params(tool_id, params, local, model=model, catalog=catalog, policy_locked=policy_locked)
     args = list(prof["stream_args"])
     allow_tools = False
     if tool_id == "claude-code":

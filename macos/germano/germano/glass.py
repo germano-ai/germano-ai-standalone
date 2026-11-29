@@ -21,6 +21,8 @@ import threading
 import time
 import uuid
 
+from . import common   # 2.00: settings_signature delega a common (mancava: NameError a ogni richiesta protetta)
+
 MAX_EVENT_CHARS = 400_000         # testo massimo di un singolo campo di un evento (oltre si tronca, con l'avviso)
 MAX_RUNS_PER_OWNER = 3            # esecuzioni contemporanee per dispositivo/utente
 MAX_RUNS_TOTAL = 200              # tetto globale alle esecuzioni tracciate in memoria
@@ -421,12 +423,18 @@ MEDIA_CACHE = MediaCache()
 
 
 def settings_signature(cfg, options=None):
-    """Impronta delle impostazioni che cambiano il risultato del motore (modelli, categorie, visione, soglia, mascheramento)."""
-    keys = sorted(k for k in cfg if k.startswith(("enable_model", "enable_regex", "censor_")) or
-                  k in ("ai_threshold", "compliance_mode", "enable_deanonymize", "enable_system2",
-                        "enable_ocr", "enable_faces", "enable_signatures", "enable_plate_vision"))
-    base = {k: cfg.get(k) for k in keys}
-    return hashlib.sha256(json.dumps([base, options or None], sort_keys=True, default=str).encode()).hexdigest()[:24]
+    """Impronta delle impostazioni che cambiano il risultato del motore. Dalla 2.00 (SIS-01) deriva dal registro unico
+    di common.py ed e' costruita per esclusione: entrano tutte le impostazioni tranne quelle dichiarate ininfluenti,
+    quindi anche le categorie personalizzate, il modo dell'OCR, il motore vocale e ogni impostazione futura."""
+    return common.settings_signature(cfg, options)
+
+
+def clear_caches():
+    """Svuota le cache dei testi e degli allegati gia' protetti: va chiamata a ogni salvataggio che cambia l'impronta
+    delle impostazioni (i risultati calcolati con quelle vecchie non devono piu' essere serviti) e quando si svuota
+    il Vault."""
+    CACHE.clear()
+    MEDIA_CACHE.clear()
 
 
 # ------------------------------------------------------------------------------------------------ entita'

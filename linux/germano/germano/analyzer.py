@@ -18,16 +18,19 @@ UNIT_SEPARATOR = "\n"
 class Unit:
     """Testo da analizzare. `force_label`: l'intero testo diventa un'etichetta (es. autore -> [PERSONA]).
     `sep`: separatore usato dopo l'unita' quando viene analizzata insieme alle successive
-    (" | " tra celle della stessa riga, "\\n" tra paragrafi)."""
+    (" | " tra celle della stessa riga, "\\n" tra paragrafi).
+    `raw`: span grezzi dei modelli gia' calcolati per questa unita' [(inizio, fine, gruppo, punteggio)], con posizioni
+    relative al testo dell'unita' (vedi probe_units); None = li calcola il motore durante l'analisi."""
 
-    __slots__ = ("text", "context", "force_label", "ocr", "sep")
+    __slots__ = ("text", "context", "force_label", "ocr", "sep", "raw")
 
-    def __init__(self, text, context="", force_label=None, ocr=False, sep=None):
+    def __init__(self, text, context="", force_label=None, ocr=False, sep=None, raw=None):
         self.text = text if isinstance(text, str) else ("" if text is None else str(text))
         self.context = context or ""
         self.force_label = force_label
         self.ocr = ocr
         self.sep = sep
+        self.raw = raw
 
 
 def apply_replacements(text, repls):
@@ -86,6 +89,68 @@ def apply_to_segments(segments, repls):
     return bool(edits)
 
 
+def _todo_units(units):
+    return [i for i, u in enumerate(units) if u.force_label is None and u.text and u.text.strip()]
+
+
+def _make_groups(units, todo):
+    """Unita' da analizzare insieme: blocchi di al massimo GROUP_TARGET_CHARS caratteri, nell'ordine del documento."""
+    groups, cur, size = [], [], 0
+    for i in todo:
+        L = len(units[i].text) + len(units[i].context) + 1
+        if cur and size + L > GROUP_TARGET_CHARS:
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append(i)
+        size += L
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _combine(units, grp):
+    """(testo unico del gruppo, inizi, fini): contesto + testo + separatore di ogni unita', come lo vedono i modelli."""
+    parts, starts, ends = [], [], []
+    pos = 0
+    for i in grp:
+        u = units[i]
+        if u.context:
+            parts.append(u.context)
+            pos += len(u.context)
+        starts.append(pos)
+        parts.append(u.text)
+        pos += len(u.text)
+        ends.append(pos)
+        sep = u.sep or UNIT_SEPARATOR
+        parts.append(sep)
+        pos += len(sep)
+    return "".join(parts), starts, ends
+
+
+def probe_units(ctx, units):
+    """Span grezzi dei modelli per ogni unita', calcolati sul testo unito dei gruppi (stesso contesto dell'analisi
+    finale) e riportati alle posizioni dell'unita'. Serve a chi deve confrontare due versioni dello stesso contenuto
+    (i due trascritti dell'ensemble audio) e poi analizzare quella scelta SENZA interrogare di nuovo i modelli: basta
+    passare il risultato in Unit.raw. Restituisce una lista parallela a `units` (None per le unita' non analizzate)."""
+    out = [None] * len(units)
+    todo = _todo_units(units)
+    for grp in _make_groups(units, todo):
+        ctx.check()
+        combined, starts, ends = _combine(units, grp)
+        raw = ctx.classify_many([combined])[0]
+        for i in grp:
+            out[i] = []
+        for r in raw:
+            s, e = int(r[0]), int(r[1])
+            k = max(0, bisect_right(starts, s) - 1)
+            while k < len(grp) and starts[k] < e:
+                a, b = max(s, starts[k]), min(e, ends[k])
+                if b > a:
+                    out[grp[k]].append((a - starts[k], b - starts[k], r[2], float(r[3])))
+                k += 1
+    return out
+
+
 class Anonymizer:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -95,23 +160,14 @@ class Anonymizer:
         settings = ctx.settings
         n = len(units)
         spans_per_unit = [[] for _ in range(n)]
-        todo = [i for i, u in enumerate(units) if u.force_label is None and u.text and u.text.strip()]
+        todo = _todo_units(units)
         # parole gia' oscurate nel documento (propagatore condiviso fra le chiamate dello stesso documento) e, man mano,
         # nei gruppi gia' analizzati: le loro occorrenze dubbie non serve chiederle al Sistema 2 (turno 26)
         prop0 = getattr(ctx, "propagator", None)
         self._known = {toks for toks, _label in getattr(prop0, "seen", ())}
 
         if batch_context:
-            groups, cur, size = [], [], 0
-            for i in todo:
-                L = len(units[i].text) + len(units[i].context) + 1
-                if cur and size + L > GROUP_TARGET_CHARS:
-                    groups.append(cur)
-                    cur, size = [], 0
-                cur.append(i)
-                size += L
-            if cur:
-                groups.append(cur)
+            groups = _make_groups(units, todo)
             for gi, grp in enumerate(groups):
                 ctx.check()
                 if len(groups) > 3:
@@ -122,7 +178,11 @@ class Anonymizer:
                 ctx.check()
                 grp = todo[grp_start:grp_start + 64]
                 texts = [units[i].text for i in grp]
-                raws = ctx.classify_many(texts)
+                raws = [units[i].raw for i in grp]
+                need = [k for k, r in enumerate(raws) if r is None]
+                if need:
+                    for k, r in zip(need, ctx.classify_many([texts[k] for k in need])):
+                        raws[k] = r
                 found = [detect.detect(units[i].text, raw, settings, ocr=units[i].ocr) for i, raw in zip(grp, raws)]
                 # Sistema 2: i dubbi di tutti i testi del gruppo in un'unica coda parallela (turno 26), non un testo
                 # alla volta. Ogni decisione resta legata alla propria unita' (stesso registro di prima).
@@ -217,23 +277,12 @@ class Anonymizer:
 
     def _analyze_group(self, units, grp, spans_per_unit):
         ctx = self.ctx
-        parts = []
-        starts, ends = [], []
-        pos = 0
-        for i in grp:
-            u = units[i]
-            if u.context:
-                parts.append(u.context)
-                pos += len(u.context)
-            starts.append(pos)
-            parts.append(u.text)
-            pos += len(u.text)
-            ends.append(pos)
-            sep = u.sep or UNIT_SEPARATOR
-            parts.append(sep)
-            pos += len(sep)
-        combined = "".join(parts)
-        raw = ctx.classify_many([combined])[0]
+        combined, starts, ends = _combine(units, grp)
+        if all(units[i].raw is not None for i in grp):
+            # span dei modelli gia' calcolati (probe_units): nessuna nuova chiamata al motore per questo gruppo
+            raw = [(s + starts[k], e + starts[k], g, sc) for k, i in enumerate(grp) for s, e, g, sc in units[i].raw]
+        else:
+            raw = ctx.classify_many([combined])[0]
         ocr = any(units[i].ocr for i in grp)
         spans = self._system2(combined, detect.detect(combined, raw, ctx.settings, ocr=ocr), grp, starts, ends)
         for sp in spans:

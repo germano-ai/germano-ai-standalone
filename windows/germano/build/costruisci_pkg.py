@@ -1,6 +1,6 @@
 """Costruisce i pacchetti di installazione macOS (.pkg) AUTOSUFFICIENTI (nessun download all'installazione):
-  germano.ai-1.10/releases/macos/germano-1.10.pkg          suite completa (Apple Silicon)
-  germano.ai-1.10/releases/macos/germano-client-1.10.pkg   client leggero (Apple Silicon e Intel)
+  <release>/releases/<sistema>/germano<edizione>-<versione>.pkg          suite completa (Apple Silicon)
+  <release>/releases/<sistema>/germano<edizione>-<versione>.pkg   client leggero (Apple Silicon e Intel)
 partendo da sorgenti/macos/<edizione>, dipendenze/macos (Python portabile + librerie per macOS) e modelli/.
 
 Il .pkg e' un «product archive» scritto direttamente, senza gli strumenti di Apple (pkgbuild/productbuild), quindi
@@ -60,9 +60,28 @@ APP_EXCLUDE_TOP = {"germano.app", "build", "__pycache__", "runtime", "runtime-x8
 PBS_SKIP = re.compile(r"^python/lib/python3\.11/(test|idlelib|turtledemo|tkinter/test|lib2to3/tests|ensurepip/_bundled)/")
 # llama.cpp (Sistema 2, solo suite Apple Silicon): dall'archivio ufficiale il server e le librerie che carica
 # (@rpath = @loader_path: nome con la versione maggiore + file reale), firmate ad-hoc come nella release.
+# 2.00: la versione delle librerie non e' piu' scritta nel filtro (b12236: libllama.0.dylib, b12780: libllama.1.dylib);
+# che non manchi nulla lo verifica from_llama_tarball leggendo le dipendenze dichiarate dai file stessi.
 LLAMA_KEEP = re.compile(r"^(llama-server|libllama-server-impl\.dylib|"
-                        r"lib(llama|llama-common|mtmd|ggml|ggml-base|ggml-cpu|ggml-blas|ggml-metal|ggml-rpc)\.0(\.\d+)*\.dylib|"
+                        r"lib(llama|llama-common|mtmd|ggml|ggml-base|ggml-cpu|ggml-blas|ggml-metal|ggml-rpc)\.\d+(\.\d+)*\.dylib|"
                         r"LICENSE)$")
+LLAMA_OWN_LIB = re.compile(r"^@(?:rpath|loader_path)/(lib(?:llama|ggml|mtmd)[^/]*)$")
+
+
+def macho_dylibs(data):
+    """Librerie richieste (LC_LOAD_DYLIB e simili) da un file Mach-O a 64 bit; [] se non lo e'."""
+    import struct
+    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+        return []
+    ncmds, = struct.unpack_from("<I", data, 16)
+    off, out = 32, []
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, off)
+        if cmd in (0xC, 0x80000018, 0x8000001F):         # LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB
+            start = off + struct.unpack_from("<I", data, off + 8)[0]
+            out.append(data[start:data.index(b"\0", start)].decode("utf-8", "replace"))
+        off += size
+    return out
 UID, GID = 0, 80    # root:admin, come le app in /Applications; con «solo per me» i file sono dell'utente
 S_IFDIR, S_IFREG, S_IFLNK = 0o040000, 0o100000, 0o120000
 CHUNK = 1 << 22
@@ -192,11 +211,12 @@ def from_python_tarball(nodes, tarball, dst):
 
 def from_llama_tarball(nodes, dst):
     """llama-server per il Sistema 2 (vedi scarica_dipendenze.py llama) in runtime/llama, con i collegamenti
-    simbolici dell'archivio (libllama.0.dylib -> libllama.0.9.0.dylib) e la licenza (MIT)."""
+    simbolici dell'archivio (libllama.1.dylib -> libllama.1.1.0.dylib) e la licenza (MIT)."""
     folder = os.path.join(DEPS, "llama-server")
     tars = [f for f in os.listdir(folder) if re.match(r"^llama-b\d+-bin-macos-arm64\.tar\.gz$", f)]
     assert len(tars) == 1, f"atteso un archivio di llama.cpp in {folder}: {tars} (scarica_dipendenze.py llama)"
     n = 0
+    needed = {}
     with tarfile.open(os.path.join(folder, tars[0]), "r:gz") as tar:
         for m in tar:
             base = m.name.rsplit("/", 1)[-1]
@@ -209,12 +229,19 @@ def from_llama_tarball(nodes, dst):
             elif m.isfile():
                 data = tar.extractfile(m).read()
                 put(nodes, path, 0o644 if base == "LICENSE" else 0o755, m.mtime, len(data), data)
+                needed[base] = [mm.group(1) for mm in map(LLAMA_OWN_LIB.match, macho_dylibs(data)) if mm]
                 n += 1
     for path, node in list(nodes.items()):          # ogni collegamento deve puntare a un file incluso
         if node.kind == "link" and path.startswith(dst + "/"):
             target = nodes.get(f"{dst}/{node.link}")
             assert target is not None and target.kind == "file", path
     assert nodes[f"{dst}/llama-server"].mode == 0o755 and f"{dst}/libllama-server-impl.dylib" in nodes
+    # 2.00: ogni libreria di llama.cpp richiesta da un file incluso deve essere inclusa (col nome con cui viene
+    # cercata): un cambio di versione delle librerie nell'archivio ferma la costruzione invece di dare un pacchetto
+    # in cui il Sistema 2 non parte.
+    absent = sorted({f"{base} richiede {dep}" for base, deps in needed.items() for dep in deps if f"{dst}/{dep}" not in nodes})
+    assert not absent, f"librerie di llama.cpp richieste ma non incluse (aggiornare LLAMA_KEEP): {absent}"
+    assert needed.get("llama-server") and needed.get("libllama-server-impl.dylib"), "dipendenze di llama-server non lette"
     return n
 
 
@@ -637,7 +664,7 @@ def build(edition):
     put(nodes, f"{app}/Contents/MacOS/Germano", 0o755, now, len(launcher), launcher)
     icns = os.path.join(src, "Germano.app", "Contents", "Resources", "germano.icns")
     put(nodes, f"{app}/Contents/Resources/germano.icns", 0o644, os.path.getmtime(icns), os.path.getsize(icns), icns)
-    from_disk(nodes, src, res, APP_EXCLUDE_TOP)
+    from_disk(nodes, src, res, APP_EXCLUDE_TOP | coerenza_sorgenti.RUNTIME_FILES)   # mai i file scritti in esecuzione
     meta = ('{\n  "edition": "%s",\n  "version": "%s",\n  "installer": "pkg",\n  "data_dir": null,\n'
             '  "tech_dir": null\n}\n' % ("suite" if edition == "germano" else "client", version)).encode()
     put(nodes, f"{res}/germano_install.json", 0o644, now, len(meta), meta)
@@ -665,9 +692,20 @@ def build(edition):
                      f"{res}/germano/formats/archive.py", f"{site_arm}/faster_whisper/__init__.py",
                      f"{site_arm}/ctranslate2/__init__.py", f"{site_arm}/av/__init__.py",
                      f"{site_arm}/rapidocr/__init__.py", f"{site_arm}/onnx_asr/__init__.py"):
-            assert need in nodes, f"manca {need} (modelli o librerie della 1.10 non pronti per macOS)"
+            assert need in nodes, f"manca {need} (modelli o librerie della release non pronti per macOS)"
+        # 2.00 (MOT-18): ogni modello con il proprio manifesto aggiornato (fonte, licenza, SHA-256 di ogni file)
+        import genera_manifesti
+        if genera_manifesti.main([MODELS, "--controlla"]):
+            raise SystemExit("ERRORE: manifesti dei modelli assenti o non aggiornati: esegui build/genera_manifesti.py.")
     for need in ("germano_desktop.py", "germano_window.py", "VERSION"):
         assert f"{res}/{need}" in nodes, need
+    # 2.00: cancello comune ai tre costruttori. Programma completo (germano/web/ e moduli nuovi compresi), tutti i file
+    # dei manifesti dei modelli, nessuna libreria tolta (PyTorch, transformers, EasyOCR, SciPy), nessuna cache di Python.
+    import cancello_pacchetto
+    gate = cancello_pacchetto.check(nodes, RELEASE, edition, f"{res}/", f"{res}/models/" if edition == "germano" else None)
+    stats.append(f"cancello 2.00: {gate['programma']} file del programma" +
+                 (f" ({gate['germano_web']} di germano/web/), {gate['modelli']} file dei modelli secondo i manifesti"
+                  if edition == "germano" else "") + ", nessuna libreria tolta, nessuna cache di Python")
     order = sorted(nodes, key=lambda p: p.split("/"))
     files = [p for p in order if nodes[p].kind == "file"]
     total = sum(nodes[p].size for p in files)
@@ -785,7 +823,8 @@ exit 0
     assert cpio[f"{app}/Contents/MacOS/Germano"][0] & 0o777 == 0o755
     if edition == "germano":
         assert cpio[f"{res}/runtime/llama/llama-server"][0] == S_IFREG | 0o755
-        assert cpio[f"{res}/runtime/llama/libllama.0.dylib"][0] & 0o170000 == S_IFLNK
+        llama_links = [p for p in cpio if re.match(rf"^{re.escape(res)}/runtime/llama/libllama\.\d+\.dylib$", p)]
+        assert len(llama_links) == 1 and cpio[llama_links[0]][0] & 0o170000 == S_IFLNK, f"atteso un collegamento libllama.N.dylib: {llama_links}"
         assert cpio[f"{res}/runtime/7zip/7zz"][0] == S_IFREG | 0o755
     sc = gzip.decompress(x["germano.pkg/Scripts"])
     assert b"./postinstall" in sc and b"exit 0" in sc

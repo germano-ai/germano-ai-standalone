@@ -534,7 +534,9 @@ def postprocess(raw, text, settings):
                 prev = again[-1]
                 if _priority(sp) > _priority(prev):
                     prev.group, prev.label, prev.key, prev.source = sp.group, sp.label, sp.key, sp.source
+                    prev.length_hint = sp.end - sp.start
                 prev.end = max(prev.end, sp.end)
+                prev.score = max(prev.score, sp.score)       # 2.00 (MOT-19): come nella prima fusione
                 if sp.status == "confirmed":
                     prev.status = "confirmed"
                 continue

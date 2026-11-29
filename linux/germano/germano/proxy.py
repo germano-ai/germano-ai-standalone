@@ -2,6 +2,12 @@
 
 Uscita: tutti i testi, gli argomenti dei tool, le immagini e i documenti allegati vengono anonimizzati.
 Se qualcosa non puo' essere anonimizzato la richiesta viene BLOCCATA (fail-safe), mai inoltrata in chiaro.
+Dalla 2.00 la regola vale anche per i CAMPI (rilievo INT-05): si visita ogni campo di primo livello che non sia
+esplicitamente escluso come parametro tecnico (prima si visitavano solo 14 chiavi note, e «tools», «stop»,
+«response_format» o un campo nuovo di un protocollo partivano senza analisi). E vale per i riferimenti a contenuti
+che stanno gia' presso il fornitore (INT-06): «file_id», «file_url», «container_id» in un blocco inviato dall'utente
+bloccano la richiesta (415) come gia' le immagini da indirizzo esterno, perche' il servizio leggerebbe un documento
+che Germano non ha mai visto.
 Ritorno: le etichette ([PERSONA_1]) vengono rimesse in chiaro, anche in streaming SSE.
 
 Busta del protocollo e contenuto dell'utente (turno 26): le chiavi tecniche di _STRUCT_KEYS («type», «id», «name»,
@@ -49,13 +55,29 @@ _FREE_CHILD_KEYS = {"functionCall": {"args"}, "functionResponse": {"response"}, 
 # Nome di un partecipante (OpenAI Chat, ruoli user/assistant/system/developer): puo' essere un nome di persona
 _PARTICIPANT_ROLES = {"user", "assistant", "system", "developer"}
 _PARTICIPANT_NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
-# Campi di primo livello visitati: contenuti della conversazione, predizioni, documenti e identificativi utente
+# Campi di primo livello visitati PER PRIMI e in quest'ordine (contenuti della conversazione, predizioni, documenti,
+# identificativi utente): l'ordine decide la numerazione delle etichette, quindi resta quello di sempre. Tutti gli
+# altri campi non esclusi vengono visitati dopo, nell'ordine in cui compaiono.
 _PAYLOAD_KEYS = ("messages", "input", "instructions", "system", "system_instruction", "systemInstruction",
                  "prompt", "contents", "metadata", "user", "prediction", "documents", "prefix", "suffix")
+# Parametri tecnici del protocollo: gli UNICI campi di primo livello che non vengono visitati (ne' controllati dal
+# controllo finale). Non contengono testo dell'utente: numeri, interruttori, nomi di modelli e di strumenti.
+# «mcp_servers» e' la connessione ai server MCP scelti dall'utente (indirizzi e token tecnici, non conversazione).
 _TOP_SCALAR_SKIP = {"model", "stream", "temperature", "top_p", "top_k", "max_tokens", "max_completion_tokens",
                     "max_output_tokens", "n", "seed", "service_tier", "reasoning_effort", "tool_choice",
                     "parallel_tool_calls", "store", "stream_options", "logprobs", "top_logprobs",
-                    "frequency_penalty", "presence_penalty", "logit_bias", "thinking", "output_config"}
+                    "frequency_penalty", "presence_penalty", "logit_bias", "thinking", "output_config",
+                    "reasoning", "truncation", "include", "modalities", "background", "max_tool_calls", "betas",
+                    "anthropic_version", "mcp_servers", "prompt_cache_retention", "verbosity"}
+# Campi descritti da uno schema (definizioni degli strumenti, formato della risposta): si anonimizza solo il testo in
+# linguaggio naturale (descrizioni, titoli, esempi, valori ammessi); nomi, tipi e chiavi restano, altrimenti lo
+# strumento non sarebbe piu' richiamabile.
+_SCHEMA_TOP_KEYS = {"tools", "functions", "response_format", "text", "tool_config", "generationConfig",
+                    "generation_config"}
+_SCHEMA_TEXT_KEYS = {"description", "title"}
+_SCHEMA_VALUE_KEYS = {"enum", "examples", "default", "const", "example"}
+# Riferimenti a contenuti gia' caricati presso il fornitore (INT-06)
+_REMOTE_REF_KEYS = ("file_id", "file_url", "container_id")
 _MEDIA_EXT = {
     "image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/webp": ".webp", "image/gif": ".gif",
     "image/bmp": ".bmp", "image/tiff": ".tif", "application/pdf": ".pdf", "text/plain": ".txt",
@@ -234,6 +256,52 @@ def _participant_name(job, node):
     job.text(spaced, setter, (node, "name"))
 
 
+def _provider_generated(block_type):
+    """Blocchi prodotti dal servizio e rimandati nella cronologia (chiamate a strumenti del fornitore, citazioni):
+    i loro identificativi di file o di contenitore non sono un caricamento dell'utente."""
+    return isinstance(block_type, str) and (block_type.endswith(("_call", "_citation")) or block_type == "file_path")
+
+
+def _block_remote_refs(node, block_type):
+    if _provider_generated(block_type):
+        return
+    for key in _REMOTE_REF_KEYS:
+        value = node.get(key)
+        if isinstance(value, str) and value.strip():
+            raise ProxyBlock(f"Riferimento a un contenuto esterno («{key}») non anonimizzabile: il servizio leggerebbe "
+                             "un file che Germano non ha visto. Allega il contenuto nella richiesta (base64 o data "
+                             "URL): richiesta bloccata per sicurezza.", 415)
+
+
+def _walk_schema(node, job):
+    """Definizioni di strumenti e formati di risposta: solo il testo in linguaggio naturale passa dall'anonimizzazione
+    (descrizioni, titoli, esempi, valori ammessi). Nomi, tipi, chiavi delle proprieta', «required» e «pattern» restano
+    intatti; se uno di questi contiene un dato rilevato altrove, il controllo finale blocca la richiesta."""
+    if isinstance(node, list):
+        for v in node:
+            if isinstance(v, (dict, list)):
+                _walk_schema(v, job)
+        return
+    if not isinstance(node, dict):
+        return
+    for k, v in list(node.items()):
+        if k in _SCHEMA_TEXT_KEYS and isinstance(v, str):
+            job.text(v, lambda nv, d=node, kk=k: d.__setitem__(kk, nv), (node, k))
+        elif k in _SCHEMA_VALUE_KEYS:
+            if isinstance(v, str):
+                job.text(v, lambda nv, d=node, kk=k: d.__setitem__(kk, nv), (node, k))
+            elif isinstance(v, list):
+                for i, x in enumerate(v):
+                    if isinstance(x, str):
+                        job.text(x, lambda nv, c=v, idx=i: c.__setitem__(idx, nv), (v, i))
+                    elif isinstance(x, (dict, list)):
+                        _walk_schema(x, job)
+            elif isinstance(v, dict):
+                _walk_schema(v, job)
+        elif isinstance(v, (dict, list)):
+            _walk_schema(v, job)
+
+
 def _walk(node, job, free_keys=()):
     if isinstance(node, list):
         for i, v in enumerate(node):
@@ -254,6 +322,7 @@ def _walk(node, job, free_keys=()):
         return  # riga di attribuzione di Claude Code (nessun dato personale)
     if t in ("input_audio", "audio"):
         raise ProxyBlock("Contenuti audio non anonimizzabili (voce = dato biometrico): richiesta bloccata.", 415)
+    _block_remote_refs(node, t)
     free = set(free_keys)
     if t in _TOOL_INPUT_TYPES:
         free.add("input")
@@ -356,16 +425,23 @@ def _walk(node, job, free_keys=()):
 
 
 def collect_payload(payload):
-    """Raccoglie dal corpo della richiesta tutti i contenuti da anonimizzare."""
+    """Raccoglie dal corpo della richiesta tutti i contenuti da anonimizzare: ogni campo di primo livello che non
+    sia un parametro tecnico escluso (_TOP_SCALAR_SKIP). Prima i campi noti nell'ordine di sempre, poi tutti gli altri."""
     job = Job()
-    for key in _PAYLOAD_KEYS:
-        if key not in payload:
-            continue
+    _block_remote_refs(payload, None)
+    order = [k for k in _PAYLOAD_KEYS if k in payload] + \
+            [k for k in payload if k not in _PAYLOAD_KEYS and k not in _TOP_SCALAR_SKIP]
+    for key in order:
         v = payload[key]
         if isinstance(v, str):
             job.text(v, lambda nv, k=key: payload.__setitem__(k, nv), (payload, key))
-        elif key == "metadata":
-            _walk_free(v, job)                     # es. metadata.user_id: valori liberi dell'applicazione
+        elif key in ("metadata", "stop", "stop_sequences"):
+            _walk_free(v, job)                     # valori liberi dell'applicazione (es. metadata.user_id, stop)
+        elif key in _SCHEMA_TOP_KEYS:
+            _walk_schema(v, job)
+        elif key == "container" and isinstance(v, dict):
+            _block_remote_refs(v, None)
+            _walk(v, job)
         else:
             _walk(v, job)
     return job

@@ -8,8 +8,9 @@ il Sistema 1 crede di aver trovato. La risposta e' una decisione strutturata e v
     {"is_sensitive": bool, "confidence": 0..1, "reason": "..."}
 
 Modello: Qwen3.5 (Alibaba, licenza Apache-2.0, febbraio 2026: la generazione Qwen piu' recente con taglie adatte alla
-CPU; Qwen 4 non e' ancora pubblicato) in formato GGUF, eseguito da llama.cpp (llama-server) solo su 127.0.0.1, con una
-chiave casuale per ogni avvio: nessun dato lascia il computer, nessuna porta verso la rete.
+CPU; al 28/11/2026 nessun Qwen 4 piccolo a pesi aperti e' stato pubblicato: Qwen4-Max e' solo API) in formato GGUF,
+eseguito da llama.cpp (llama-server) solo su 127.0.0.1, con una chiave casuale per ogni avvio: nessun dato lascia il
+computer, nessuna porta verso la rete.
 
 - Su richiesta: il server si avvia alla prima analisi che ha dubbi; dopo 10 minuti senza richieste il modello esce
   dalla memoria (si ricarica da solo alla richiesta successiva). Il processo termina con il demone (Windows: job
@@ -43,14 +44,23 @@ from concurrent.futures import Future
 
 from . import common
 
-# Qwen3.5-0.8B Q8_0: scelto sui casi di collaudo perche' non rilascia mai un dato personale vero (0 su 29 a tutte le
-# soglie; il 2B con gli stessi esempi ne rilascia fino a 22) ed e' il piu' rapido e leggero (circa 1 GB di RAM).
+# Qwen3.5-0.8B: scelto perche' non rilascia mai un dato personale vero (il 2B con gli stessi esempi ne rilascia fino a
+# 22 su 29) ed e' il piu' rapido e leggero. Dalla 2.00 nella quantizzazione Q6_K con llama.cpp b12780, misurati
+# INSIEME, con la riga di comando di questo file, sull'insieme di calibrazione da 682 casi (357 dati veri, 325 falsi
+# positivi): 0 dati veri rilasciati alle soglie di RELEASE_P_NO, P(NO) massima su un dato vero 0,723 (margine 0,177
+# sulla soglia PA e 0,077 sulla soglia PD), 611 ms a domanda (1.060 nella 1.10), 165 MiB in meno sul disco.
+# Quantizzazione, build di llama.cpp, numero di slot, domande ed esempi fanno parte della calibrazione: se ne cambia
+# uno si ripete la misura (i numeri stanno nel manifesto germano.json del modello).
 MODEL_FOLDER = "qwen3.5-0.8b"       # in models/: GGUF + germano.json (nome, quantizzazione, impronta, licenza)
 SERVER_EXE = "llama-server.exe" if os.name == "nt" else "llama-server"
-SLOTS = 2                           # richieste in parallelo (llama-server: elaborazione a lotti continua). Turno 26,
-#                                     misurato su 4 core: 2 slot ~ 1 slot (il prompt e' limitato dal calcolo); «--no-slots»
-#                                     nasconde solo l'endpoint di monitoraggio /slots (gli slot restano 2, -cb e' gia'
-#                                     attivo di serie): si lascia, non espone i prompt
+SLOTS = 1                           # UNA domanda alla volta (2.00; fino alla 1.10 erano 2 in parallelo). Misura del
+#                                     turno 40 (prova_determinismo_sistema2): una domanda alla volta P(NO) e' identica
+#                                     in qualsiasi ordine e con o senza riuso del prefisso (scarto 0,0000); con due
+#                                     domande elaborate nello stesso lotto la stessa domanda si sposta fino a 0,054 a
+#                                     seconda di quale altra domanda le capita accanto. Le soglie di rilascio valgono
+#                                     quanto la calibrazione: con uno slot il prodotto calcola esattamente i valori
+#                                     misurati. «--no-slots» nasconde solo l'endpoint di monitoraggio /slots: si lascia,
+#                                     non espone i prompt
 CTX_PER_SLOT = 2048                 # token per richiesta: istruzioni (~330) + contesto (~150) + risposta
 IDLE_SLEEP_S = 600                  # modello fuori dalla memoria dopo 10 minuti senza richieste
 START_TIMEOUT_S = 180
@@ -505,8 +515,14 @@ class System2Resolver:
                 return False
             self._cleanup_stale()
             port, key = self._free_port(), secrets.token_urlsafe(24)
+            # 2.00: «--cache-ram 0». llama-server tiene in memoria gli stati dei prompt gia' visti fino a 8.192 MiB
+            # (valore predefinito di llama.cpp): con le domande del Sistema 2, tutte diverse, il processo cresceva
+            # fino a oltre 7 GB (misurato nel turno 40 su 682 domande) senza alcun vantaggio, perche' la parte comune
+            # (istruzioni ed esempi) resta comunque nello slot. Senza quella cache il processo resta sotto 1 GB (picco
+            # misurato 849 MiB) e la calibrazione e' stata fatta cosi'.
             args = [self.server_path, "-m", self.model_path, "--host", "127.0.0.1", "--port", str(port),
                     "-c", str(CTX_PER_SLOT * SLOTS), "-np", str(SLOTS), "-t", str(self.threads),
+                    "--cache-ram", "0",
                     "--no-webui", "--no-slots", "--reasoning", "off", "--sleep-idle-seconds", str(IDLE_SLEEP_S),
                     "--timeout", str(REQUEST_TIMEOUT_S), "--log-verbosity", "1"]
             os.makedirs(common.STATE_DIR, exist_ok=True)
@@ -603,7 +619,13 @@ class System2Resolver:
     def decide(self, text, start, end, group, deadline=None):
         """Decisione su un frammento (None = non deciso: il dubbio resta oscurato)."""
         group = str(group or "")
-        if group in NUMERIC_GROUPS and group not in NEVER_RELEASE and not any(ch.isdigit() for ch in text[start:end]):
+        if group in NEVER_RELEASE:
+            # 2.00 (MOT-12): questi tipi non si rilasciano mai (releases() risponde sempre «no»), quindi la domanda al
+            # modello non poteva cambiare nulla e consumava il tempo concesso ai dubbi rilasciabili dello stesso testo.
+            with self._stats_lock:
+                self.stats["never_release"] = self.stats.get("never_release", 0) + 1
+            return Decision(1.0, "tipo di dato che il Sistema 2 non rilascia mai: resta oscurato", rule=True)
+        if group in NUMERIC_GROUPS and not any(ch.isdigit() for ch in text[start:end]):
             return Decision(0.0, "nessuna cifra: non può essere un numero o un codice di questo tipo", rule=True)
         desc = _desc(group)
         template = _question_template(group)

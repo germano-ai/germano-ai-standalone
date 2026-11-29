@@ -2,7 +2,7 @@
 
  *Leggi questo documento in altre lingue: [Italiano](README.md)*
 
-**Version 1.10** (November 25, 2026): **upgraded anonymization engine with 3 local ONNX ensembles** — 3-model parallel text ensemble (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* with **custom zero-shot categories**), OCR Ensemble (*RapidOCR PP-OCRv5 + EasyOCR*, up to 100% PII recall on scans) and Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, with fuzzy cross-redaction of spoken PII). See [What's new in 1.10](#whats-new-in-110-upgraded-engine-with-3-onnx-ensembles--custom-zero-shot-categories) and the [CHANGELOG](CHANGELOG.en.md).
+**Version 2.00** (November 29, 2026): **every model in ONNX Runtime, no PyTorch**, new signature and plate detectors, encrypted Vault, signed updates, model manifests (details below). Version 1.10 (November 25, 2026) had introduced: **upgraded anonymization engine with 3 local ONNX ensembles** — 3-model parallel text ensemble (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* with **custom zero-shot categories**), OCR Ensemble (*PP-OCRv5 + PP-OCRv6*, up to 100% PII recall on scans) and Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, with fuzzy cross-redaction of spoken PII). See [What's new in 1.10](#whats-new-in-110-upgraded-engine-with-3-onnx-ensembles--custom-zero-shot-categories) and the [CHANGELOG](CHANGELOG.en.md).
 
 *<span style="color: #007bff; font-weight: bold;">Use Case 1</span>: You simply have a large number of documents to anonymize on your computer or server or NAS. Germano works in standalone mode and returns the anonymized documents; it supports many formats and is highly configurable. You simply copy the folder containing the files into input and receive the anonymized files in the output folder. Germano maintains the original directory and subfolder structure. Germano anonymizes text, prompts and faces and is compatible with the GDPR; Germano is a local and offline Windows application (does not require internet access to work).*
 
@@ -29,12 +29,24 @@ Germano opens on the **Chatbot & AI Agents** tab, where you talk to the AI you p
 
 ---
 
+## What's new in 2.00: everything in ONNX, new signature and plate detection, trust and manifests
+
+- **No more PyTorch, transformers and EasyOCR:** text, OCR, signatures and plates run in ONNX Runtime; the Windows runtime weighs less than half (587 MB instead of 1,275) and the engine uses 274 MB less memory, with the same recall on the test documents.
+- **OCR:** *PP-OCRv5* + *PP-OCRv6 small* ensemble with a second reading of codes (tax code, IBAN, plates); rotated pages are straightened, scans are rendered at up to 300 dpi.
+- **Signatures:** two detectors in union (*Conditional-DETR-50* and *RF-DETR*) cover 97% of the signatures in the real test documents; the previous model found none. **Check the documents with signatures processed with 1.10.**
+- **Plates:** two *YOLOv9* (MIT license) in union: higher recall, 20 times faster.
+- **Trust:** Vault encrypted at rest, updates accepted only with an Ed25519 signature, Windows Firewall opened only in Server mode and only on Germano's two ports, local session secret for multi-user computers, a manifest with license and SHA-256 for every model.
+- **Safer defaults:** automatic update, session log and Harness tools are off until you turn them on.
+- **System 2:** Qwen3.5-0.8B in *Q6_K* with an updated llama.cpp, one question at a time: repeatable decisions, 42% faster, memory below 1 GB (previously up to 7 GB on long jobs) and no real item released on the 357 calibration cases.
+- **Server in modules:** the single server file is split into 18 modules (`germano/web/`), with the same routes and the same APIs.
+- **Google Chrome Extension (Google Workspace + Web) & Microsoft Office Plugins (Word, Excel, PowerPoint):** shipped in both Suite and Client, featuring an **«Anonymize all»** button, a **configurable `⚙️` gear** to choose which of the 19 categories (and custom zero-shot labels) to mask, 1-click restore, and installation via CLI flags (`--install-chrome`, `--install-word`, `--install-excel`, `--install-powerpoint`, `--install-office`, `--install-all-addons`), inside the first-run setup panel, or under *Settings › Extensions & plugins*.
+
 ## What's new in 1.10: upgraded engine with 3 ONNX ensembles + custom zero-shot categories
 
 Germano's local engine (100% offline, CPU-ready) upgrades to **3 parallel ONNX ensembles** powered by **11 local models**, with drastically lower RAM usage and a lighter installer:
 
 - **Text — 3-Model ONNX Ensemble + Custom Zero-Shot Categories:** *Velvet Privacy Filter 1.5B* now runs in official **ONNX Q4** (~645 MB RAM vs 5.3 GB, ~10 s cold parallel startup) alongside *Italian NER XXL ONNX* and the new **GLiNER2-PII ONNX** (31+ multilingual classes), reaching **99.1%** recall on hard documents with zero leaks and unlocking **custom zero-shot categories** (`custom_pii_labels` → `[DATO_PERSONALIZZATO_N]`, e.g. *case number, customer code, project name*, never released by System 2 and restored via the Vault).
-- **OCR — RapidOCR PP-OCRv5 + EasyOCR Ensemble:** the new *RapidOCR PP-OCRv5 Mobile Latin* (ONNX, 13 MB) runs in parallel with *EasyOCR* merging every detected text box (**100%** PII recall on scans, faxes and skewed photos); in *Settings › System & log* you can also switch to *RapidOCR PP-OCRv5 only* (**4.5× faster**, 98.3% PII) or *EasyOCR only*.
+- **OCR — PP-OCRv5 + PP-OCRv6 Ensemble:** the new *RapidOCR PP-OCRv5 Mobile Latin* (ONNX, 13 MB) runs in parallel with *EasyOCR* merging every detected text box (**100%** PII recall on scans, faxes and skewed photos); in *Settings › System & log* you can also switch to *RapidOCR PP-OCRv5 only* (**4.5× faster**, 98.3% PII) or *EasyOCR only*.
 - **Audio — NVIDIA Parakeet TDT 0.6B v3 + Whisper Small Ensemble:** the new *Parakeet TDT v3* (ONNX INT8, 25 European languages) pairs with *Whisper Small*, picking the most accurate transcript per segment and applying fuzzy cross-redaction for spoken PII (names, phones, VAT IDs) even on noisy calls; *Parakeet v3 only* (**5× faster**) and *Whisper only* (99 languages) are also selectable.
 
 Full details and benchmarks in [CHANGELOG](CHANGELOG.en.md).
@@ -162,12 +174,12 @@ All official installers are single ready-to-use files on **[download.germano.ai]
 
 | System | Full suite | Lightweight client |
 |---|---|---|
-| Windows 10/11 and Windows Server 2019/2022/2025 64-bit (also in a virtual machine) | `germano-1.10.exe` | `germano-client-1.10.exe` |
-| macOS | `germano-1.10.pkg` (Apple Silicon, macOS 14 or later) | `germano-client-1.10.pkg` (Apple Silicon and Intel, macOS 11 or later) |
-| Linux Ubuntu/Debian 64-bit | `germano-1.10.deb` | `germano-client-1.10.deb` |
+| Windows 10/11 and Windows Server 2019/2022/2025 64-bit (also in a virtual machine) | `germano-2.00.exe` | `germano-client-2.00.exe` |
+| macOS | `germano-2.00.pkg` (Apple Silicon, macOS 14 or later) | `germano-client-2.00.pkg` (Apple Silicon and Intel, macOS 11 or later) |
+| Linux Ubuntu/Debian 64-bit | `germano-2.00.deb` | `germano-client-2.00.deb` |
 
 ### Windows (10 / 11 64-bit)
-1. **Download:** download `germano-1.10.exe`.
+1. **Download:** download `germano-2.00.exe`.
 2. **Installation:** double-click the installer. **As soon as it opens it asks for administrator permission** (Windows UAC prompt: choose **Yes**): it is needed to allow access from the local network, always enabled, with a Windows Firewall rule that only applies to Germano's Python and only to private and domain networks (Server LAN mode). The program installs for the current user into `%LOCALAPPDATA%\Programs\Germano AI`, with the Desktop and Start menu shortcuts, the entry in Settings > Apps and the working folders in `Documents\Germano AI`; at the end the installer window closes and **Germano AI opens by itself**, with the user's normal permissions. The Microsoft Visual C++ libraries are already included: nothing else to install.
 3. **Launch:** **Germano AI** shortcut on the Desktop or in the Start menu (dedicated window, no black terminal windows).
 4. **Uninstall:** Settings > Apps > Installed apps > Germano AI (it asks for administrator permission to remove the firewall rule); you can choose whether to keep the working folders and the Vault.
@@ -180,7 +192,7 @@ All official installers are single ready-to-use files on **[download.germano.ai]
 The full suite installer is about 3.4 GB (it contains all 11 ONNX AI models): on the first double-click Microsoft Defender scans it, so the window may take a few seconds to appear. The installer is not digitally signed yet: if "Windows protected your PC" appears, choose **More info > Run anyway**.
 
 ### macOS
-1. **Download:** download `germano-1.10.pkg`. The full suite requires a Mac with **Apple Silicon** (M1 or later) and **macOS 14 Sonoma** or later, because PyTorch is no longer published for Intel Macs; on Intel Macs use the lightweight client `germano-client-1.10.pkg`.
+1. **Download:** download `germano-2.00.pkg`. The full suite requires a Mac with **Apple Silicon** (M1 or later) and **macOS 14 Sonoma** or later (the full suite is tested and distributed for Apple Silicon only); on Intel Macs use the lightweight client `germano-client-2.00.pkg`.
 2. **Installation:** double-click the package. When choosing the destination select **Install for me only**: `Germano.app` goes into `~/Applications` **with no administrator password**. With "Install for all users of this computer" it goes into `/Applications` and macOS asks for the password. At the end Germano opens by itself.
 3. **Launch:** open **Germano** (`Germano.app`) from Launchpad or the Applications folder. On first launch it creates the working folders in `~/Documents/Germano AI` (in `~/Germano AI` if Documents is synced with iCloud).
 4. **Uninstall:** drag `Germano.app` to the Trash; the working folders stay where they are.
@@ -188,8 +200,8 @@ The full suite installer is about 3.4 GB (it contains all 11 ONNX AI models): on
 The package is not signed by Apple yet: if macOS blocks it, go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 ### Linux (Ubuntu / Debian 64-bit)
-1. **Download:** download `germano-1.10.deb`, designed for **Ubuntu 26.04 LTS** and suitable for Debian-based distributions with glibc 2.34 or later (Ubuntu 22.04 or later, Debian 12 or later).
-2. **Installation:** double-click the file (App Center) or run `sudo apt install ./germano-1.10.deb` in a terminal. As with any system package, the administrator password is required. The program goes into `/opt/germano`, with the **Germano AI** entry in the applications menu and the `germano-ai` command; no other packages are needed.
+1. **Download:** download `germano-2.00.deb`, designed for **Ubuntu 26.04 LTS** and suitable for Debian-based distributions with glibc 2.34 or later (Ubuntu 22.04 or later, Debian 12 or later).
+2. **Installation:** double-click the file (App Center) or run `sudo apt install ./germano-2.00.deb` in a terminal. As with any system package, the administrator password is required. The program goes into `/opt/germano`, with the **Germano AI** entry in the applications menu and the `germano-ai` command; no other packages are needed.
 3. **Launch:** from the applications menu. On first launch it creates the working folders in `Documents/Germano AI` (the Documents folder in the system language).
 4. **Uninstall:** `sudo apt remove germano-ai`; the working folders stay where they are.
 
@@ -254,12 +266,12 @@ With **Server** mode on, from a Windows, Mac or Linux PC, a tablet or a smartpho
     1. **Velvet Privacy Filter 1.5B (official ONNX Q4, ~645 MB RAM):** Multilingual contextual Transformer model for PII (OpenAI Privacy Filter, Apache-2.0 license).
     2. **Italian NER XXL v2 (ONNX, 58 classes):** Specialized NER model for legal, medical, banking, cadastral, and administrative Italian documents.
     3. **GLiNER2-PII (quantized ONNX, 31+ classes + zero-shot):** Completes the 3-model parallel text ensemble and enables **custom zero-shot categories** (`custom_pii_labels` → `[DATO_PERSONALIZZATO]`).
-    4. **RapidOCR PP-OCRv5 Mobile Latin (ONNX, 13 MB) + EasyOCR (CRAFT + Latin G2):** Parallel OCR ensemble on scanned PDFs and photos (RapidOCR-only mode also selectable, 4.5× faster).
+    4. **PP-OCRv5 Mobile Latin + PP-OCRv6 small (ONNX), with code verification (PP-OCRv6 medium):** Parallel OCR ensemble on scanned PDFs and photos; lines with tax codes, IBANs and plates are read again.
     5. **YuNet Face Detector (OpenCV 5 DNN):** Biometric face detection and redaction (`[VOLTO]`).
-    6. **YOLOS-Tiny Signature Detector:** Visual detection and redaction of handwritten signatures (`[FIRMA]`).
-    7. **YOLOS-Small License Plate Detector:** Visual detection and redaction of vehicle license plates (`[TARGA]`).
+    6. **Conditional-DETR-50 + RF-DETR (signatures):** two ONNX detectors in union. Visual detection and redaction of handwritten signatures (`[FIRMA]`).
+    7. **YOLOv9 s-608 + t-384 (plates, MIT):** two ONNX detectors in union. Visual detection and redaction of vehicle license plates (`[TARGA]`).
     8. **NVIDIA Parakeet TDT 0.6B v3 (ONNX INT8, 25 European languages) + Whisper Small INT8 (CTranslate2, 99 languages):** Offline audio ensemble with per-segment selection and fuzzy cross-redaction of spoken PII (Parakeet-only mode also selectable, 5× faster).
-    9. **Qwen3.5-0.8B (GGUF Q8_0, 812 MB, run by llama.cpp) - System 2:** decides doubtful recognition cases in context: it leaves a doubtful item in clear only when it is sure it is not personal data, otherwise it stays masked.
+    9. **Qwen3.5-0.8B (GGUF Q6_K, 639 MB, run by llama.cpp b12780) - System 2:** decides doubtful recognition cases in context: it leaves a doubtful item in clear only when it is sure it is not personal data, otherwise it stays masked.
 *   **Advanced Multi-Format Management with Layout Preservation:**
     *   **PDF & PDF Portfolios:** Character-level redaction, OCR and *visual redaction* on scans (including stamped scans), form fields, comments, bookmarks, metadata, and recursive redaction of embedded attachments. PAdES digital signatures cleanly stripped to prevent visual validation conflicts.
     *    **Images (`PNG`, `JPG`, `JPEG`, `BMP`, `TIFF`, `WEBP`, `GIF`):** Local OCR and visual redaction of faces, signatures, and license plates retaining original dimensions and resolution; EXIF/GPS metadata removed.
@@ -341,7 +353,7 @@ By default Germano updates itself **silently**, with no windows or notices inter
 3. On Windows the installer prepares the new version right away, silently and at low priority, in a folder next to the program's one (`Germano AI.nuovo`), while Germano stays open and the version in use is not touched.
 4. At the **next start** the new version replaces the old one in a few seconds and Germano opens already updated. Whoever wants to apply it right away only finds a discreet **«Restart to update»** at the top. Working folders in `Documents\Germano AI`, the Vault (`extracted\deanonymize_vault.db` and the copy `deanonymize_vault.json`) and the preferences `config.json` stay intact; if anything goes wrong, the version in use stays.
 
-**Settings › Updates**, like Chrome's «About» page, shows the status: «Germano AI is up to date (v1.10)» with the time of the last check, «Downloading the update in the background…» with the progress bar, «Restart Germano to apply the update». On macOS and Linux the `.pkg` / `.deb` package is downloaded the same way and opened with the system installer when you decide. Germano Client updates itself the same way.
+**Settings › Updates**, like Chrome's «About» page, shows the status: «Germano AI is up to date (v2.00)» with the time of the last check, «Downloading the update in the background…» with the progress bar, «Restart Germano to apply the update». On macOS and Linux the `.pkg` / `.deb` package is downloaded the same way and opened with the system installer when you decide. Germano Client updates itself the same way.
 
 Options (in Settings or in `config.json`): `"auto_update": false` only reports the new version, `"check_updates": false` disables the check. No document or text data is sent during the check.
 
@@ -367,7 +379,7 @@ This GitHub repository contains **exclusively clean source code and assets**. To
 ### What to download before running from source:
 
 1. **AI Models (`models/`):**
-   - Germano requires the 11 local AI models (3-model text ensemble Privacy Filter Q4 + Italian NER + GLiNER2-PII, OCR ensemble RapidOCR PP-OCRv5 + EasyOCR, YuNet facial biometrics, license plate and signature detection, audio ensemble Parakeet TDT v3 + Whisper and Qwen3.5 for System 2).
+   - Germano requires the 11 local AI models (3-model text ensemble Privacy Filter Q4 + Italian NER + GLiNER2-PII, OCR ensemble PP-OCRv5 + PP-OCRv6, YuNet facial biometrics, license plate and signature detection, audio ensemble Parakeet TDT v3 + Whisper and Qwen3.5 for System 2).
    - All 11 AI models are bundled inside the official Germano AI installers: for development from source, copy the `models/` folder from the installed application into your chosen platform directory (e.g. `windows/germano/models/` or `linux/germano/models/`).
    - *Alternatively:* you can extract the `models/` folder directly from any official installer package on [download.germano.ai](https://download.germano.ai).
 
@@ -409,9 +421,9 @@ Every release has the same structure: `sorgenti/{windows,linux,macos}/{germano,g
 
 ```bash
 python -B build/coerenza_sorgenti.py                    # Linux and macOS sources identical to the Windows ones in common files
-python -B build/costruisci_installer_windows.py tutti   # releases/windows/germano-1.10.exe and germano-client-1.10.exe
-python -B build/costruisci_deb.py tutti                 # releases/linux/germano-1.10.deb and germano-client-1.10.deb
-python -B build/costruisci_pkg.py tutti                 # releases/macos/germano-1.10.pkg and germano-client-1.10.pkg
+python -B build/costruisci_installer_windows.py tutti   # releases/windows/germano-2.00.exe and germano-client-2.00.exe
+python -B build/costruisci_deb.py tutti                 # releases/linux/germano-2.00.deb and germano-client-2.00.deb
+python -B build/costruisci_pkg.py tutti                 # releases/macos/germano-2.00.pkg and germano-client-2.00.pkg
 python -B build/crea_version_json.py                    # releases/version.json: sizes and SHA-256 read from the files
 ```
 

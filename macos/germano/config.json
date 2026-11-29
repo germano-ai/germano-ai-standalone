@@ -17,7 +17,6 @@
     "bind_host": "127.0.0.1",
     "discovery_enabled": true,
     "discovery_port": 8182,
-    "lan_token": "",
     "server_name": "",
     "share_ai_tools": false,
     "operating_mode": "standalone",

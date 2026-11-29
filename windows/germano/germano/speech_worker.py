@@ -1,4 +1,5 @@
-"""Processo separato della trascrizione vocale di Germano (Whisper con faster-whisper / CTranslate2, 100% offline).
+"""Processo separato della trascrizione vocale di Germano, 100% offline: ensemble NVIDIA Parakeet TDT 0.6B v3
+(ONNX Runtime, tramite onnx-asr) + Whisper (faster-whisper / CTranslate2), oppure uno solo dei due.
 
 Viene avviato dal motore (germano/speech.py) solo quando arriva un file audio e si chiude da solo quando il motore lo
 ferma o termina. E' un processo a parte perche':
@@ -14,7 +15,11 @@ librerie scrivono su stdout viene deviato su stderr (registro state/trascrizione
         -> {"ev": "audio", ...}  {"ev": "info", ...}  {"ev": "segment", "start": s, "end": s, "text": "..."} ...
            {"ev": "done", "segments": n, "elapsed": s}
   errore di un comando                           -> {"ev": "error", "message": "...", "kind": "..."}
-Questo file non importa nulla di Germano: usa solo la libreria standard, faster-whisper, PyAV e NumPy.
+Dalla 2.00 ogni comando puo' portare "job" (riportato in tutti i suoi eventi) e "priority": "high": fra un blocco e
+l'altro di una trascrizione lunga i comandi ad alta precedenza vengono eseguiti subito e poi la trascrizione
+riprende; {"cmd": "cancel", "job": n} annulla un lavoro al blocco successivo. L'evento «info» dichiara lo stato
+dell'ensemble ({"requested", "active", "reason"}) e «done» conta i segmenti falliti del secondo motore (alt_failed).
+Questo file non importa nulla di Germano: usa solo la libreria standard, faster-whisper, onnx-asr, PyAV e NumPy.
 """
 import json
 import os
@@ -46,7 +51,24 @@ def main():
     proto = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())          # le librerie non devono sporcare il protocollo
     sys.stdout = sys.stderr
-    stdin = os.fdopen(sys.stdin.fileno(), "r", encoding="utf-8", newline="\n", closefd=False)
+    # 2.00: anche i COMANDI viaggiano su un descrittore privato e lo stdin del processo diventa il dispositivo nullo.
+    # Dalla 2.00 i comandi li legge un thread a parte (per la precedenza alle richieste interattive): su Windows,
+    # mentre quel thread e' fermo in lettura sulla pipe, qualsiasi altra operazione sullo stesso stdin aspetta la fine
+    # della lettura, e l'inizializzazione di NumPy (la sua libreria di calcolo interroga i tre canali standard) si
+    # fermava per sempre alla prima trascrizione. Con lo stdin sul dispositivo nullo nessuna libreria tocca piu' il
+    # canale dei comandi, ne' per interrogarlo ne' per leggerlo.
+    cmd_fd = os.dup(sys.stdin.fileno())
+    nul_fd = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul_fd, sys.stdin.fileno())
+    os.close(nul_fd)
+    if os.name == "nt":
+        try:                                                   # anche il canale standard di Windows (non solo fd 0)
+            import ctypes
+            import msvcrt
+            ctypes.windll.kernel32.SetStdHandle(ctypes.c_ulong(-10 & 0xFFFFFFFF), ctypes.c_void_p(msvcrt.get_osfhandle(0)))
+        except Exception:
+            pass
+    stdin = os.fdopen(cmd_fd, "r", encoding="utf-8", newline="\n")
 
     def send(obj):
         proto.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -119,14 +141,15 @@ def main():
             pos = max(end, pos + int(1.0 * SAMPLE_RATE))
         return " ".join(parts).strip()
 
-    def _parakeet_segments(audio):
-        """Modalita' solo Parakeet: trascrive in blocchi <=24 s e raggruppa per frasi/pause usando i timestamp."""
+    def _parakeet_segments(audio, tick=None):
+        """Modalita' solo Parakeet: trascrive in blocchi <=24 s e raggruppa per frasi/pause usando i timestamp.
+        Generatore: i segmenti escono blocco per blocco e dopo ogni blocco viene chiamato `tick` (cessione del turno)."""
         import numpy as np
         n = len(audio)
         max_n = int(PARAKEET_MAX_CHUNK_S * SAMPLE_RATE)
-        segs = []
         pos = 0
         while pos < n:
+            segs = []
             end = min(n, pos + max_n)
             if end < n:
                 win_start = max(pos + int(16 * SAMPLE_RATE), end - int(4 * SAMPLE_RATE))
@@ -162,7 +185,10 @@ def main():
                 if txt:
                     segs.append((base_s, end / float(SAMPLE_RATE), txt))
             pos = max(end, pos + int(1.0 * SAMPLE_RATE))
-        return segs
+            for item in segs:
+                yield item
+            if tick is not None:
+                tick()
 
     def probe(path):
         import av
@@ -231,68 +257,136 @@ def main():
         pcm *= np.float32(1.0 / 32768.0)
         return pcm, len(pcm) / float(SAMPLE_RATE)
 
-    def transcribe(req):
+    class _Cancelled(Exception):
+        """Il lavoro e' stato annullato dal motore (comando «cancel») o il processo si sta chiudendo."""
+
+    # ---- coda dei comandi (2.00, MOT-16). Un thread legge stdin; il ciclo principale esegue un comando alla volta.
+    # Fra un blocco e l'altro di una trascrizione lunga (between_blocks) i comandi con "priority": "high" (allegati
+    # dell'Harness, richieste dei client) vengono eseguiti subito, poi la trascrizione sospesa riprende.
+    import collections
+    import threading
+    pending = collections.deque()
+    cv = threading.Condition()
+    cancelled = set()
+    closing = {"v": False}
+
+    def reader():
+        while True:
+            line = stdin.readline()
+            if not line:                       # il motore si e' chiuso: fine
+                break
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except ValueError:
+                send({"ev": "error", "message": "comando non valido", "kind": "protocol"})
+                continue
+            cmd = req.get("cmd")
+            if cmd == "quit":
+                break
+            if cmd == "cancel":
+                with cv:
+                    cancelled.add(req.get("job"))
+                continue
+            with cv:
+                pending.append(req)
+                cv.notify_all()
+        with cv:
+            closing["v"] = True
+            cv.notify_all()
+
+    def next_command():
+        with cv:
+            while not pending and not closing["v"]:
+                cv.wait()
+            return pending.popleft() if pending else None
+
+    def pop_high():
+        with cv:
+            for k, req in enumerate(pending):
+                if req.get("priority") == "high":
+                    del pending[k]
+                    return req
+        return None
+
+    def between_blocks(req, depth):
+        """Punto di cessione del turno: annullamento del lavoro, chiusura del processo, richieste interattive."""
+        if closing["v"]:
+            raise _Cancelled()
+        with cv:
+            if req.get("job") in cancelled:
+                raise _Cancelled()
+        if depth == 0:
+            while True:
+                nxt = pop_high()
+                if nxt is None:
+                    break
+                handle(nxt, 1)
+
+    def transcribe(req, emit, depth):
         path = req["path"]
         fmt, tags = probe(path)
         max_seconds = float(req.get("max_seconds") or 0)
         if max_seconds and fmt.get("duration") and fmt["duration"] > max_seconds + 5:
-            send({"ev": "error", "kind": "too_long", "duration": fmt["duration"],
+            emit({"ev": "error", "kind": "too_long", "duration": fmt["duration"],
                   "message": "registrazione troppo lunga"})
             return
-        send({"ev": "probe", "ok": True, "format": fmt, "tags": tags})
+        emit({"ev": "probe", "ok": True, "format": fmt, "tags": tags})
         t0 = time.time()
         audio, seconds = _decode_bounded(path, max_seconds)
         if audio is None or (max_seconds and seconds > max_seconds + 5):
-            send({"ev": "error", "kind": "too_long", "duration": seconds, "message": "registrazione troppo lunga"})
+            emit({"ev": "error", "kind": "too_long", "duration": seconds, "message": "registrazione troppo lunga"})
             return
-        send({"ev": "audio", "duration": seconds, "decode_s": round(time.time() - t0, 2)})
+        emit({"ev": "audio", "duration": seconds, "decode_s": round(time.time() - t0, 2)})
         if seconds < 0.2:
-            send({"ev": "done", "segments": 0, "elapsed": round(time.time() - t0, 2), "duration": seconds})
+            emit({"ev": "done", "segments": 0, "elapsed": round(time.time() - t0, 2), "duration": seconds})
             return
         language = req.get("language") or None
         engine_pref = str(req.get("speech_engine") or "ensemble").lower()
         has_w = bool(req.get("model_dir"))
         has_p = bool(req.get("parakeet_dir"))
         lang_ok_p = (language is None) or (language in PARAKEET_LANGS)
+        w_label = str(req.get("whisper_label") or "Whisper small (INT8)")
+        p_label = str(req.get("parakeet_label") or "NVIDIA Parakeet TDT 0.6B v3 (INT8)")
+        want_ens = engine_pref == "ensemble"
 
-        # Modalita' solo Parakeet (5x piu' veloce sulle 25 lingue europee)
-        if engine_pref == "parakeet" and has_p and lang_ok_p:
+        # Solo Parakeet: scelto nelle impostazioni (5x piu' veloce sulle 25 lingue europee) oppure Whisper assente
+        if (engine_pref == "parakeet" and has_p and lang_ok_p) or (not has_w and has_p):
             load_s = load_parakeet(req)
-            send({"ev": "info", "language": language or "eu", "language_probability": 0.0,
+            emit({"ev": "info", "language": language or "eu", "language_probability": 0.0,
                   "duration": seconds, "speech": seconds, "load_s": round(load_s, 2),
-                  "mode": "parakeet", "model_label": "NVIDIA Parakeet TDT 0.6B v3 (INT8)"})
+                  "mode": "parakeet", "model_label": p_label,
+                  # 2.00 (MOT-04): l'ensemble richiesto ma ridotto a un solo motore viene dichiarato al motore
+                  "ensemble": {"requested": want_ens, "active": False,
+                               "reason": "Whisper non disponibile (modello o librerie mancanti)" if want_ens else ""}})
             n = 0
-            for s0, e0, txt in _parakeet_segments(audio):
+            for s0, e0, txt in _parakeet_segments(audio, lambda: between_blocks(req, depth)):
                 n += 1
-                send({"ev": "segment", "start": float(s0), "end": float(e0), "text": txt})
-            send({"ev": "done", "segments": n, "elapsed": round(time.time() - t0, 2), "duration": seconds})
-            return
-
-        if not has_w and has_p:
-            load_s = load_parakeet(req)
-            send({"ev": "info", "language": language or "eu", "language_probability": 0.0,
-                  "duration": seconds, "speech": seconds, "load_s": round(load_s, 2),
-                  "mode": "parakeet", "model_label": "NVIDIA Parakeet TDT 0.6B v3 (INT8)"})
-            n = 0
-            for s0, e0, txt in _parakeet_segments(audio):
-                n += 1
-                send({"ev": "segment", "start": float(s0), "end": float(e0), "text": txt})
-            send({"ev": "done", "segments": n, "elapsed": round(time.time() - t0, 2), "duration": seconds})
+                emit({"ev": "segment", "start": float(s0), "end": float(e0), "text": txt})
+            emit({"ev": "done", "segments": n, "elapsed": round(time.time() - t0, 2), "duration": seconds,
+                  "alt_failed": 0})
             return
 
         load_s = load(req)
         beam = int(req.get("beam_size") or 5)
+        word_ts = bool(req.get("word_timestamps"))
         segments = info = None
         mode = "serie"
         if seconds >= BATCH_MIN_SECONDS and not req.get("no_batch"):
             try:
                 from faster_whisper import BatchedInferencePipeline
-                if state.get("batched_for") is not state["model"]:
-                    state["batched"] = BatchedInferencePipeline(model=state["model"])
-                    state["batched_for"] = state["model"]
-                segments, info = state["batched"].transcribe(
+                if depth:                           # richiesta interattiva dentro una trascrizione sospesa: oggetto suo
+                    batched = BatchedInferencePipeline(model=state["model"])
+                else:
+                    if state.get("batched_for") is not state["model"]:
+                        state["batched"] = BatchedInferencePipeline(model=state["model"])
+                        state["batched_for"] = state["model"]
+                    batched = state["batched"]
+                segments, info = batched.transcribe(
                     audio, language=language, task="transcribe", beam_size=beam, batch_size=BATCH_SIZE,
-                    vad_filter=True, vad_parameters={"min_silence_duration_ms": 500}, word_timestamps=False)
+                    vad_filter=True, vad_parameters={"min_silence_duration_ms": 500}, word_timestamps=word_ts)
                 mode = "a lotti"
             except Exception as e:                  # libreria senza il modo a lotti o errore all'avvio: in serie
                 log(f"trascrizione a lotti non disponibile ({type(e).__name__}: {e}): si usa il modo in serie")
@@ -301,22 +395,28 @@ def main():
             segments, info = state["model"].transcribe(
                 audio, language=language, task="transcribe", beam_size=beam, vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500}, condition_on_previous_text=True,
-                word_timestamps=False)
+                word_timestamps=word_ts)
         det_lang = getattr(info, "language", None) or language
-        use_ensemble = (engine_pref == "ensemble" and has_p and (det_lang in PARAKEET_LANGS))
+        use_ensemble = (want_ens and has_p and (det_lang in PARAKEET_LANGS))
+        reason = ""
+        if want_ens and not has_p:
+            reason = "Parakeet non disponibile (modello o librerie mancanti)"
         if use_ensemble:
             try:
                 load_s += load_parakeet(req)
             except Exception as e:
                 log(f"Avviso: Parakeet v3 non caricabile per ensemble ({type(e).__name__}: {e}): uso solo Whisper")
                 use_ensemble = False
-        model_lbl = ("Ensemble NVIDIA Parakeet TDT 0.6B v3 + Whisper small (INT8)"
-                     if use_ensemble else "Whisper small (INT8)")
-        send({"ev": "info", "language": det_lang, "language_probability": float(info.language_probability or 0),
+                reason = f"Parakeet non caricabile ({type(e).__name__})"
+        model_lbl = (f"Ensemble {p_label} + {w_label}" if use_ensemble else w_label)
+        emit({"ev": "info", "language": det_lang, "language_probability": float(info.language_probability or 0),
               "duration": float(info.duration or seconds), "speech": float(getattr(info, "duration_after_vad", 0) or 0),
               "load_s": round(load_s, 2), "mode": ("ensemble+" + mode) if use_ensemble else mode,
-              "model_label": model_lbl})
-        n = 0
+              "model_label": model_lbl,
+              # lingua fuori dalle 25 di Parakeet: solo Whisper per costruzione, non e' un degrado (reason vuoto)
+              "ensemble": {"requested": want_ens, "active": bool(use_ensemble), "reason": reason,
+                           "language_supported": bool(det_lang in PARAKEET_LANGS)}})
+        n = alt_failed = 0
         for seg in segments:
             text = (seg.text or "").strip()
             if not text:
@@ -331,47 +431,60 @@ def main():
                 except Exception as e:
                     log(f"Avviso: segmento Parakeet non riuscito ({e})")
                     alt_text = ""
+                    alt_failed += 1
             n += 1
             ev = {"ev": "segment", "start": s0, "end": e0, "text": text}
             if alt_text:
                 ev["alt_text"] = alt_text
-            send(ev)
-        send({"ev": "done", "segments": n, "elapsed": round(time.time() - t0, 2), "duration": seconds})
+            if word_ts and getattr(seg, "words", None):
+                ev["words"] = [[round(float(w.start), 3), round(float(w.end), 3), str(w.word)] for w in seg.words]
+            emit(ev)
+            between_blocks(req, depth)
+        emit({"ev": "done", "segments": n, "elapsed": round(time.time() - t0, 2), "duration": seconds,
+              "alt_failed": alt_failed})
 
-    log("processo vocale avviato (pid %d)" % os.getpid())
-    send({"ev": "ready", "pid": os.getpid()})
-    while True:
-        line = stdin.readline()
-        if not line:                       # il motore si e' chiuso: fine
-            break
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except ValueError:
-            send({"ev": "error", "message": "comando non valido", "kind": "protocol"})
-            continue
+    def handle(req, depth):
         cmd = req.get("cmd")
+        job = req.get("job")
+
+        def emit(obj):
+            if job is not None:
+                obj = dict(obj, job=job)
+            send(obj)
         try:
-            if cmd == "quit":
-                break
+            with cv:
+                if job in cancelled:
+                    raise _Cancelled()
             if cmd == "load":
-                send({"ev": "loaded", "seconds": round(load(req), 2)})
+                emit({"ev": "loaded", "seconds": round(load(req), 2)})
             elif cmd == "probe":
                 fmt, tags = probe(req["path"])
-                send({"ev": "probe", "ok": True, "format": fmt, "tags": tags})
-                send({"ev": "done", "segments": 0, "elapsed": 0})
+                emit({"ev": "probe", "ok": True, "format": fmt, "tags": tags})
+                emit({"ev": "done", "segments": 0, "elapsed": 0})
             elif cmd == "transcribe":
-                transcribe(req)
+                transcribe(req, emit, depth)
             else:
-                send({"ev": "error", "message": "comando sconosciuto", "kind": "protocol"})
+                emit({"ev": "error", "message": "comando sconosciuto", "kind": "protocol"})
+        except _Cancelled:
+            emit({"ev": "error", "kind": "cancelled", "message": "trascrizione annullata"})
         except MemoryError:
-            send({"ev": "error", "kind": "memory", "message": "memoria insufficiente per questa registrazione"})
+            emit({"ev": "error", "kind": "memory", "message": "memoria insufficiente per questa registrazione"})
         except Exception as e:             # file non leggibile, formato non riconosciuto, modello mancante...
             kind = "decode" if type(e).__module__.startswith("av") or isinstance(e, (ValueError, OSError)) else "engine"
             log(f"errore ({cmd}): {type(e).__name__}: {e}")
-            send({"ev": "error", "kind": kind, "message": f"{type(e).__name__}: {e}"[:500]})
+            emit({"ev": "error", "kind": kind, "message": f"{type(e).__name__}: {e}"[:500]})
+        finally:
+            with cv:
+                cancelled.discard(job)
+
+    log("processo vocale avviato (pid %d)" % os.getpid())
+    send({"ev": "ready", "pid": os.getpid()})
+    threading.Thread(target=reader, daemon=True, name="comandi").start()
+    while True:
+        req = next_command()
+        if req is None:
+            break
+        handle(req, 0)
     log("processo vocale terminato")
 
 

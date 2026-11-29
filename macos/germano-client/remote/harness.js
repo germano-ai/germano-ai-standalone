@@ -1,4 +1,4 @@
-/* Germano AI 1.10 - Harness AI e Glass Window.
+/* Germano AI 2.00 - Harness AI e Glass Window.
    Componente condiviso dalla Dashboard (index.html), dal Remote Control (/remote) e dal pannello di Germano Client:
    stessa interfaccia ovunque, stesse rotte del server (/api/harness/v2/*), che applica le regole di chi chiede
    (questo computer o un dispositivo della rete).
@@ -7,6 +7,8 @@
    esterna viene caricata (un'AI potrebbe usarle per far uscire dati nell'indirizzo), i collegamenti sono solo
    http/https/mailto e si aprono a parte. */
 'use strict';
+    // 2.00 (INT-01): parametri della CLI che sbloccano strumenti o permessi; mai salvati nel browser
+    const VOLATILE_PARAM_KEYS = ['permission_mode', 'skip_permissions', 'tools_mode'];
 (function () {
     // ------------------------------------------------------------------ testi (IT / EN)
     const S = {
@@ -1743,7 +1745,17 @@
             const all = load('local', this.o.convKey + '_params', {});
             const key = this.paramsStorageKey(t, model);
             const p = all && typeof all === 'object' && !Array.isArray(all) ? all[key] : null;
-            return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+            const stored = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+            // 2.00 (INT-01): strumenti e permessi della CLI non si leggono mai dal profilo salvato (nemmeno quelli
+            // scritti da una versione precedente): valgono solo se scelti in questa pagina, per la prossima richiesta.
+            const out = {};
+            for (const k of Object.keys(stored)) if (!VOLATILE_PARAM_KEYS.includes(k)) out[k] = stored[k];
+            return Object.assign(out, (this._volatileParams || {})[key] || {});
+        }
+        clearVolatileParams() {
+            if (!this._volatileParams || !Object.keys(this._volatileParams).length) return;
+            this._volatileParams = {};
+            try { this.renderPickerButton(); } catch (e) { /* selettore non ancora disegnato */ }
         }
         effectiveParams(t, model) {
             const fields = this.schemaFields(t, model);
@@ -1768,7 +1780,11 @@
             const all = load('local', this.o.convKey + '_params', {});
             const map = all && typeof all === 'object' && !Array.isArray(all) ? all : {};
             const key = this.paramsStorageKey(t, model);
-            if (p && Object.keys(p).length) map[key] = p; else delete map[key];
+            const keep = {}, vol = {};
+            for (const k of Object.keys(p || {})) (VOLATILE_PARAM_KEYS.includes(k) ? vol : keep)[k] = p[k];
+            this._volatileParams = this._volatileParams || {};
+            if (Object.keys(vol).length) this._volatileParams[key] = vol; else delete this._volatileParams[key];
+            if (Object.keys(keep).length) map[key] = keep; else delete map[key];
             save('local', this.o.convKey + '_params', map);
         }
         setParam(t, key, value, model) {
@@ -2171,7 +2187,9 @@
             if (run.target.kind === 'cloud' && run.target.key !== 'server' && this.key(run.target.service)) headers['X-Germano-Provider-Key'] = this.key(run.target.service);
             let resp;
             try {
-                resp = await this.api('/api/harness/v2/run', { method: 'POST', body: this.formFor(run, text, files), headers, signal: run.ctrl.signal });
+                const runBody = this.formFor(run, text, files);
+                this.clearVolatileParams();   // le opzioni permissive valgono per questa sola richiesta
+                resp = await this.api('/api/harness/v2/run', { method: 'POST', body: runBody, headers, signal: run.ctrl.signal });
             } catch (e) {
                 if (run.stopRequested) return this.localAbort(run);
                 return this.fail(run, this.T('netError'));

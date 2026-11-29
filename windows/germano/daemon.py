@@ -31,7 +31,7 @@ warnings.filterwarnings("ignore")
 from germano import formats  # noqa: E402
 from germano.engine import CancelledError, CancelToken, Engine  # noqa: E402
 from germano.remote_engine import EngineUnavailable  # noqa: E402
-from germano.vault import Vault, contains_strict_tags, contains_tags, restore_text  # noqa: E402
+from germano.vault import Vault, contains_strict_tags, restore_text  # noqa: E402
 
 VERSION = common.get_version()
 log = common.log
@@ -556,8 +556,18 @@ class Daemon:
                         last = "il Germano Server trovato non ha ancora il motore pronto"
                         deadline = start + 240
                 if base:
-                    eng = RemoteEngine(base, token)
+                    # 2.00 (SIS-02): il token va solo a un server scelto a mano o gia' confermato (fissato)
+                    from germano.remote_engine import pinned
+                    eng = RemoteEngine(base, token, send_token=bool(url) or pinned(self.settings, base))
                     eng.load(self.settings)
+                    if not self.settings.get("remote_pin_id") and eng.instance_id:
+                        # prima scelta: il server viene fissato; uno diverso richiedera' una nuova scelta dell'utente
+                        pin = {"remote_pin_id": eng.instance_id, "remote_pin_addr": base}
+                        common.save_config(pin, admin=True)
+                        self.settings.update(pin)
+                        eng.send_token = True
+                        log(f"Modalita' Client: server {eng.info.get('server_name') or base} fissato come server di "
+                            "questo computer (per cambiarlo: Impostazioni, Modalita' e rete).")
                     log(f"Modalita' Client: motore remoto {eng.info.get('server_name') or base} ({base}, "
                         f"{eng.info.get('device')}). Vault, file ed etichette restano su questo computer.")
                     return eng

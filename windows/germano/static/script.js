@@ -1,5 +1,5 @@
 'use strict';
-/* Germano AI 1.10 - Dashboard: Harness AI (scheda predefinita, static/harness.js), Sanitizzazione manuale e Vault
+/* Germano AI 2.00 - Dashboard: Harness AI (scheda predefinita, static/harness.js), Sanitizzazione manuale e Vault
    (cartelle di lavoro, documenti, testo), Impostazioni (modalita' e rete, protezione, AI e chiavi, Proxy e API, sistema,
    aggiornamenti silenziosi) e Guida offline. */
 
@@ -27,9 +27,10 @@ let lastUpdate = null;            // ultimo stato degli aggiornamenti (germano/u
 let lastEngineKey = '';
 
 const TABS = ['harness', 'sanitize', 'settings', 'guide'];
-const PANES = ['general', 'protection', 'ai', 'proxy', 'integrations', 'system', 'updates', 'about'];
+const PANES = ['general', 'protection', 'ai', 'proxy', 'integrations', 'addons', 'system', 'updates', 'about'];
 let currentTab = 'harness';
 let currentPane = 'general';
+let addonsState = null;
 
 const ALL_MODEL_IDS = [
     'enable_model_velvet', 'enable_model_italian_ner', 'enable_model_gliner2', 'enable_ocr',
@@ -298,6 +299,7 @@ function applyPane(pane, remember = true) {
     if (pane === 'ai') { renderAiSettings(); renderAssistOverview(); if (harness) harness.refreshTargets(false).then(renderAiSettings); }
     if (pane === 'updates') { renderUpdatePanel(lastUpdate); acknowledgeInstallResult(); }
     if (pane === 'integrations' && window.GermanoIntegrations) window.GermanoIntegrations.load();
+    if (pane === 'addons') { loadAddonsStatus(); }
 }
 
 function loadGuide(hash) {
@@ -452,6 +454,12 @@ function applyDeanonState(enabled) {
     badge.className = 'badge ' + (enabled ? 'badge-info' : 'badge-off');
 }
 
+// SIS-04 (2.00): finche' le impostazioni del server non sono state caricate la pagina non salva nulla (prima un
+// caricamento fallito lasciava le caselle come nell'HTML e il primo salvataggio le scriveva in config.json).
+// settingsRev: versione della configurazione letta; se un'altra finestra l'ha cambiata il server risponde 409.
+let settingsLoaded = false;
+let settingsRev = '';
+
 function gatherSettings() {
     const val = (id, def) => ($(id) ? $(id).value : def);
     const out = {
@@ -470,7 +478,7 @@ function gatherSettings() {
         custom_pii_labels: (val('custom_pii_labels', '') || '').trim(),
         anonymize_filenames: $('anonymize_filenames')?.checked ?? false,
         check_updates: $('check_updates')?.checked ?? true,
-        auto_update: $('auto_update')?.checked ?? true,
+        auto_update: $('auto_update')?.checked ?? false,
         enable_system2: $('enable_system2')?.checked ?? true,
         enable_tooltips: tooltipsEnabled
     };
@@ -507,7 +515,7 @@ function applySettingsToUi(cfg) {
     setVal('target_anthropic_url', cfg.target_anthropic_url);
     $('anonymize_filenames').checked = Boolean(cfg.anonymize_filenames);
     $('check_updates').checked = cfg.check_updates !== false;
-    $('auto_update').checked = cfg.auto_update !== false;
+    $('auto_update').checked = cfg.auto_update === true;
     if ($('enable_system2')) $('enable_system2').checked = cfg.enable_system2 !== false;
     tooltipsEnabled = cfg.enable_tooltips !== false;
     Tips.setEnabled(tooltipsEnabled);
@@ -515,9 +523,29 @@ function applySettingsToUi(cfg) {
 }
 
 async function persistSettings(notify = true) {
+    if (!settingsLoaded) {
+        await loadInitialSettings();
+        if (!settingsLoaded) {
+            showToast(updText('Impostazioni non ancora caricate dal server: nessuna modifica salvata. Riprova tra un momento.',
+                'Settings not loaded from the server yet: nothing was saved. Try again in a moment.'), 'error', 6000);
+            return;
+        }
+    }
     try {
-        const { ok, data } = await postJson('/api/settings', { settings: gatherSettings() });
+        const { ok, data } = await postJson('/api/settings', { settings: gatherSettings(), rev: settingsRev });
+        if (data && data.rev) settingsRev = data.rev;
+        if (data && data.status === 'conflict' && data.settings) {
+            applySettingsToUi(data.settings);
+            showToast(updText('Le impostazioni erano state cambiate da un\'altra finestra: questa pagina e\' stata aggiornata, ripeti la modifica.',
+                'The settings had been changed from another window: this page has been refreshed, repeat your change.'), 'error', 8000);
+            return;
+        }
         if (!ok || !data.settings) return;
+        if (Array.isArray(data.custom_labels_rejected) && data.custom_labels_rejected.length) {
+            const list = data.custom_labels_rejected.map(r => `«${r.label}»: ${r.reason}`).join('; ');
+            showToast(updText('Categorie personalizzate non accettate: ', 'Custom categories not accepted: ') + list, 'error', 12000);
+            if ($('custom_pii_labels')) $('custom_pii_labels').value = data.settings.custom_pii_labels || '';
+        }
         if (data.status === 'locked') {
             showToast(data.message || updText('Impostazioni bloccate dall\'amministratore.', 'Settings locked by the administrator.'), 'error', 6000);
             applySettingsToUi(data.settings);
@@ -534,15 +562,18 @@ async function persistSettings(notify = true) {
 async function loadInitialSettings() {
     try {
         const { ok, data } = await fetchJson('/api/settings');
-        if (!ok) return;
+        if (!ok || !data || typeof data !== 'object') return;
         initialConfig = data;
+        settingsRev = data._rev || '';
         applySettingsToUi(data);
+        settingsLoaded = true;
     } catch (e) { /* server non raggiungibile: gestito da pollStatus */ }
 }
 
 // ------------------------------------------------------------------ MOTORE
 async function startEngine() {
-    await postJson('/api/start', { settings: gatherSettings() });
+    // 2.00 (SIS-04): l'avvio del motore non salva piu' le impostazioni (lo fa solo «persistSettings»)
+    await postJson('/api/start', {});
 }
 
 async function ensureEngineRunning() {
@@ -1610,6 +1641,7 @@ const TIPS = [
     ['.settings-link[data-pane="ai"]', 'AI, chiavi e Harness', 'AI rilevate, chiavi API dei servizi e preferenze dell\'Harness (revisione prima dell\'invio, anteprima, cronologia).'],
     ['.settings-link[data-pane="proxy"]', 'Proxy e API', 'Indirizzi del Proxy per Claude Code, Codex, Cursor e altri strumenti, servizi di destinazione ed esempi delle API REST.'],
     ['.settings-link[data-pane="integrations"]', 'Integrazioni MCP e UTCP', 'Server MCP, manuale UTCP e API per i flussi di lavoro: anonimizzazione in ingresso, ripristino in uscita, collegamento con 1 clic a Claude, Antigravity, Cursor e altri client.'],
+    ['.settings-link[data-pane="addons"]', 'Estensioni e plugin', 'Estensione Chrome (Google Docs, Sheets, Slides, Gmail e Web) e plugin Microsoft Word, Excel e PowerPoint con pulsante Anonimizza tutto e rotellina categorie.'],
     ['.settings-link[data-pane="system"]', 'Sistema e registro', 'Esecuzione del motore, cartelle di lavoro e registro attività.'],
     ['.settings-link[data-pane="updates"]', 'Aggiornamenti', 'Aggiornamenti silenziosi come Google Chrome: stato, ultimo controllo e riavvio per applicare.'],
     ['#proxyStatus', 'Stato del Proxy', 'Il Proxy protegge le richieste solo con il motore attivo; altrimenti le blocca e nessun dato esce in chiaro.'],
@@ -1634,8 +1666,7 @@ const TIPS = [
     ['.option:has(.cat-check)', optTitle, (el) => `Etichetta usata nei documenti: ${(el.querySelector('.option-desc')?.textContent || '').trim()}. Clicca per oscurare o lasciare in chiaro questa categoria.`],
     ['#netSummary', 'Modalità e rete', 'Stato attuale: ascolto sulla rete, collegamento al Germano Server e accesso dalla rete (libero o con utente e password).'],
     ['.field:has(#hardware_mode)', 'Calcolo', 'Automatico usa una scheda video NVIDIA se presente, altrimenti il processore.'],
-    ['.field:has(#precision)', 'Precisione del modello (ripiego PyTorch)', 'Con il Privacy Filter ONNX Q4 predefinito il consumo è già ~645 MB di RAM. Questa scelta vale solo se si ripiega su PyTorch al prossimo avvio del motore.'],
-    ['.field:has(#ocr_mode)', 'Motore OCR', 'Ensemble (consigliato): esegue RapidOCR PP-OCRv5 ed EasyOCR in parallelo per la massima copertura sulle scansioni. Solo RapidOCR PP-OCRv5 è 4,5× più veloce.'],
+    ['.field:has(#ocr_mode)', 'Motore OCR', 'Ensemble (consigliato): due lettori ONNX di generazioni diverse (PP-OCRv5 e PP-OCRv6) in parallelo, più la rilettura dei codici (codice fiscale, IBAN, targhe). Un solo lettore è più veloce ma copre meno.'],
     ['.field:has(#custom_pii_labels)', 'Categorie personalizzate (zero-shot)', 'Elenca fino a 20 tipi di dato specifici del tuo contesto separati da virgola (es. numero pratica, codice cliente, nome progetto): GLiNER2-PII li individua senza addestramento e li oscura come [DATO_PERSONALIZZATO].'],
     ['.field:has(#file_timeout_minutes)', 'Tempo massimo per documento', 'Oltre questo tempo il documento viene interrotto e spostato tra i non riusciti. Per le registrazioni audio il tempo si allunga da solo in base alla durata.'],
     ['.field:has(#speech_engine)', 'Motore di trascrizione audio', 'Ensemble (consigliato): combina NVIDIA Parakeet TDT v3 ONNX ed OpenAI Whisper sulle 25 lingue europee per massimizzare il rilevamento di nomi e cifre parlate. Solo Parakeet è 5× più veloce; solo Whisper copre 99 lingue.'],
@@ -1729,6 +1760,7 @@ const TIPS_EN = {
     '.settings-link[data-pane="ai"]': ['AI, keys & Harness', 'Detected AIs, API keys of the services and Harness preferences (review before sending, preview, history).'],
     '.settings-link[data-pane="proxy"]': ['Proxy & APIs', 'Proxy addresses for Claude Code, Codex, Cursor and other tools, destination services and REST API examples.'],
     '.settings-link[data-pane="integrations"]': ['MCP & UTCP integrations', 'MCP server, UTCP manual and APIs for workflows: anonymization on the way in, restoration on the way out, 1-click connection to Claude, Antigravity, Cursor and other clients.'],
+    '.settings-link[data-pane="addons"]': ['Extensions & plugins', 'Chrome extension (Google Docs, Sheets, Slides, Gmail and Web) and Microsoft Word, Excel and PowerPoint plugins with 1-click Anonymize all and configurable category gear.'],
     '.settings-link[data-pane="system"]': ['System & log', 'Engine execution, work folders and activity log.'],
     '.settings-link[data-pane="updates"]': ['Updates', 'Silent updates like Google Chrome: status, last check and restart to apply.'],
     '#proxyStatus': ['Proxy status', 'The Proxy protects requests only with the engine running; otherwise it blocks them and no data leaves in clear.'],
@@ -1746,8 +1778,7 @@ const TIPS_EN = {
     '.check-row:has(#check_updates)': ['Update check', 'Only when the system reports an Internet connection, Germano silently checks whether a new version exists.'],
     '.check-row:has(#auto_update)': ['Automatic update', 'Downloads and prepares updates in the background, at low priority, and applies them at the next start of Germano in a few seconds.'],
     '.option:has(#enable_system2)': ['System 2', 'Only for the cases where the models are uncertain: a local language model (Qwen3.5 with llama.cpp, no data leaves the computer) reads the context and decides. It releases data only when it is sure it is not personal; when off, all doubtful cases stay masked.'],
-    '.field:has(#precision)': ['Model precision (PyTorch fallback)', 'With the default Privacy Filter ONNX Q4, RAM usage is already ~645 MB. This setting applies only if falling back to PyTorch on the next engine start.'],
-    '.field:has(#ocr_mode)': ['OCR engine', 'Ensemble (recommended): runs RapidOCR PP-OCRv5 and EasyOCR in parallel for maximum PII coverage on scans. RapidOCR PP-OCRv5 alone is 4.5× faster.'],
+    '.field:has(#ocr_mode)': ['OCR engine', 'Ensemble (recommended): two ONNX readers of different generations (PP-OCRv5 and PP-OCRv6) in parallel, plus a second reading of codes (tax code, IBAN, plates). A single reader is faster but covers less.'],
     '.field:has(#custom_pii_labels)': ['Custom categories (zero-shot)', 'List up to 20 domain-specific entity types separated by commas (e.g. case number, customer code, project name): GLiNER2-PII detects them zero-shot and masks them as [DATO_PERSONALIZZATO].'],
     '.field:has(#speech_engine)': ['Audio transcription engine', 'Ensemble (recommended): combines NVIDIA Parakeet TDT v3 ONNX and OpenAI Whisper on 25 European languages for maximum spoken PII detection. Parakeet alone is 5× faster; Whisper alone covers 99 languages.'],
     '.field:has(#speech_language)': ['Language of audio recordings', 'Audio files are transcribed locally (Parakeet TDT v3 + Whisper, offline) and the transcript goes through the privacy filter like any other document. «Automatic» recognizes the language from the first seconds of speech; if your recordings are always in one language, choose it.'],
@@ -1976,13 +2007,13 @@ function renderServerInfo() {
     if (!s.enabled || !s.listening) {
         box.innerHTML = `<span class="muted">${escapeHtml(updText(
             'Dopo «Applica» Germano si mette in ascolto sulla rete e qui compaiono gli indirizzi del Remote Control, da ' +
-            'aprire nel browser dei computer, dei tablet e degli smartphone della rete. Con l\'installer la regola del firewall ' +
-            'di Windows (reti private e di dominio) è già pronta; eseguendo Germano dai sorgenti Windows può chiedere di ' +
-            'consentire Python: rispondi «Consenti».',
+            'aprire nel browser dei computer, dei tablet e degli smartphone della rete. Su Windows Germano chiede i permessi ' +
+            'per creare due regole del firewall limitate alle sue porte (TCP della Dashboard e UDP del rilevamento, solo reti ' +
+            'private e di dominio): rispondi «Sì». Eseguendo Germano dai sorgenti è Windows a chiedere di consentire Python.',
             'After «Apply», Germano listens on the network and the Remote Control addresses appear here, to open in the ' +
-            'browser of the network computers, tablets and smartphones. With the installer the Windows Firewall rule (private ' +
-            'and domain networks) is already in place; when running Germano from source Windows may ask to allow Python: ' +
-            'answer «Allow».'))}</span>`;
+            'browser of the network computers, tablets and smartphones. On Windows Germano asks permission to create two ' +
+            'firewall rules limited to its ports (Dashboard TCP and discovery UDP, private and domain networks only): answer ' +
+            '«Yes». When running Germano from source it is Windows that asks to allow Python.'))}</span>`;
         renderAuthAdmin(null);
         return;
     }
@@ -1992,6 +2023,7 @@ function renderServerInfo() {
         : `<span class="muted">${escapeHtml(updText('nessun indirizzo IPv4 trovato', 'no IPv4 address found'))}</span>`;
     // Reti «Pubbliche», regola del firewall, criteri di gruppo: perché i client potrebbero non raggiungere il server
     const warns = (s.network_warnings || []).map(w => `<div class="net-warning">⚠️ ${escapeHtml(updText(w.it, w.en))}${
+        w.fix === 'firewall' ? ` <button type="button" class="btn btn-secondary btn-sm" data-fix-firewall>${escapeHtml(updText('Sistema il firewall', 'Fix the firewall'))}</button>` : ''}${
         w.command ? `<div class="copy-line"><code>${escapeHtml(w.command)}</code>${copyButton(w.command, updText('Copia comando', 'Copy command'))}</div>` : ''}</div>`).join('');
     if (s.network_warnings === null && !renderServerInfo.retry) {   // primo controllo ancora in corso (circa 2 s)
         renderServerInfo.retry = setTimeout(async () => {
@@ -2013,7 +2045,26 @@ function renderServerInfo() {
             `rete usano http://<IP>:${s.port}/v1 (e http://<IP>:${s.port}/p/<servizio>/v1 per DeepSeek, Kimi, Muse, Mistral, Grok…).`,
             `Auto-discovery: ${s.discovery ? `on (UDP ${s.discovery_port})` : 'off'}. The CLIs of the network computers use ` +
             `http://<IP>:${s.port}/v1 (and http://<IP>:${s.port}/p/<service>/v1 for DeepSeek, Kimi, Muse, Mistral, Grok…).`))}</div>`;
+    box.querySelectorAll('[data-fix-firewall]').forEach(b => b.addEventListener('click', fixFirewall));
     loadAuthAdmin();
+}
+
+// 2.00: regole del firewall di Windows limitate alle porte di Germano, create su richiesta (permessi per il solo netsh)
+async function fixFirewall(ev) {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+        const { data } = await postJson('/api/network/firewall', { action: 'apply' });
+        const done = data && data.status === 'success';
+        showToast(done ? updText('Regole del firewall create: solo le porte di Germano, reti private e di dominio.',
+                                 'Firewall rules created: Germano ports only, private and domain networks.')
+                       : ((data && data.message) || updText('Regole del firewall non create.', 'Firewall rules not created.')),
+                  done ? 'success' : 'warn', 9000);
+        const r = await fetchJson('/api/mode', { cache: 'no-store' });
+        if (r.ok) modeState = r.data;
+    } catch (e) { /* resta l'avviso con il comando da copiare */ }
+    btn.disabled = false;
+    renderServerInfo();
 }
 
 // ------------------------------------------------------------------ GESTIONE UTENTI (accesso dalla rete)
@@ -2126,8 +2177,98 @@ async function onAuthAdminChange(e) {
     if (!done) e.target.checked = !enabled;
 }
 
+// ------------------------------------------------------------------ Estensioni Chrome e plugin Microsoft Office (2.00)
+const ADDON_IDS = [
+    ['chrome', 'addonWelcomeChrome', 'addonSetChrome', 'addonBadgeChrome'],
+    ['word', 'addonWelcomeWord', 'addonSetWord', 'addonBadgeWord'],
+    ['excel', 'addonWelcomeExcel', 'addonSetExcel', 'addonBadgeExcel'],
+    ['powerpoint', 'addonWelcomePowerPoint', 'addonSetPowerPoint', 'addonBadgePowerPoint'],
+];
+
+function renderAddonsUi(st) {
+    if (!st || !st.items) return;
+    addonsState = st;
+    ADDON_IDS.forEach(([key, wId, sId, bId]) => {
+        const it = st.items[key] || {};
+        if ($(wId)) $(wId).checked = Boolean(it.installed);
+        if ($(sId)) $(sId).checked = Boolean(it.installed);
+        const badge = $(bId);
+        if (badge) {
+            if (it.installed) {
+                badge.textContent = updText('Installato', 'Installed');
+                badge.className = 'badge badge-success';
+            } else if (it.detected) {
+                badge.textContent = updText('Rilevato sul PC', 'Detected on PC');
+                badge.className = 'badge badge-info';
+            } else {
+                badge.textContent = updText('Non installato', 'Not installed');
+                badge.className = 'badge';
+            }
+        }
+    });
+    const cPath = (st.items.chrome && st.items.chrome.path) || '';
+    if ($('addonChromePath')) $('addonChromePath').textContent = cPath || updText('Attiva Google Chrome qui sopra per preparare la cartella.', 'Enable Google Chrome above to prepare the folder.');
+    if ($('addonOfficeHttpsStatus')) {
+        if (st.any_office_installed) {
+            $('addonOfficeHttpsStatus').textContent = st.office_https_running
+                ? updText(`Bridge HTTPS locale attivo su https://127.0.0.1:${st.office_https_port}/addons/office/`,
+                          `Local HTTPS bridge active on https://127.0.0.1:${st.office_https_port}/addons/office/`)
+                : updText(`Plugin Office registrati (porta HTTPS locale ${st.office_https_port}).`,
+                          `Office plugins registered (local HTTPS port ${st.office_https_port}).`);
+        } else {
+            $('addonOfficeHttpsStatus').textContent = updText('Nessun plugin Office attivo: il listener HTTPS locale resta spento.',
+                                                              'No Office plugin enabled: the local HTTPS listener stays off.');
+        }
+    }
+}
+
+async function loadAddonsStatus() {
+    try {
+        const { ok, data } = await fetchJson('/api/addons/status', { cache: 'no-store' });
+        if (ok && data && data.items) renderAddonsUi(data);
+    } catch (e) { /* solo locale */ }
+}
+
+function gatherAddonsSelection(fromWelcome) {
+    const sel = {};
+    ADDON_IDS.forEach(([key, wId, sId]) => {
+        const el = $(fromWelcome ? wId : sId);
+        if (el) sel[key] = Boolean(el.checked);
+    });
+    return sel;
+}
+
+function addonsChanged(sel) {
+    if (!addonsState || !addonsState.items) return Object.values(sel).some(Boolean);
+    return ADDON_IDS.some(([key]) => Boolean(sel[key]) !== Boolean((addonsState.items[key] || {}).installed));
+}
+
+async function applyAddons(sel, msgElId) {
+    const msgEl = msgElId ? $(msgElId) : null;
+    if (msgEl) msgEl.textContent = updText('Applicazione in corso…', 'Applying…');
+    try {
+        const { ok, data } = await postJson('/api/addons/apply', sel);
+        if (ok && data) {
+            renderAddonsUi(data);
+            const activeCount = ADDON_IDS.filter(([k]) => data.items && data.items[k] && data.items[k].installed).length;
+            const txt = activeCount > 0
+                ? updText(`✅ Estensioni aggiornate (${activeCount} attive).`, `✅ Extensions updated (${activeCount} active).`)
+                : updText('Estensioni rimosse.', 'Extensions removed.');
+            if (msgEl) msgEl.textContent = txt;
+            return { ok: true, data };
+        }
+        const err = (data && (data.message || data.error)) || updText('Impossibile aggiornare le estensioni.', 'Cannot update extensions.');
+        if (msgEl) msgEl.textContent = err;
+        return { ok: false, error: err };
+    } catch (e) {
+        if (msgEl) msgEl.textContent = String(e);
+        return { ok: false, error: String(e) };
+    }
+}
+
 // Sezione «Modalita'»: di norma nelle Impostazioni; alla prima apertura si sposta nella finestra di benvenuto.
 async function refreshModeSection() {
+    loadAddonsStatus();
     $('enable_tooltips').checked = tooltipsEnabled;
     $('serverList').innerHTML = '';
     let remoteViewer = '';   // Dashboard aperta da un altro computer: la modalità si sceglie solo sul server
@@ -2222,7 +2363,11 @@ async function saveSettings({ keepMode = false } = {}) {
         }
         body.client_fallback_local = $('clientFallback').checked;
     }
-    if (!keepMode && mode.includes('server')) body.share_ai_tools = $('shareAiTools').checked;
+    if (!keepMode && mode.includes('server')) {
+        body.share_ai_tools = $('shareAiTools').checked;
+        // 2.00: all'accensione della parte Server Germano crea (se mancano) le regole del firewall limitate alle sue porte
+        if (!(st.server && st.server.listening)) body.firewall = true;
+    }
     const btn = $('btnSaveSettings');
     btn.disabled = true;
     const welcome = settingsWelcome;
@@ -2240,6 +2385,16 @@ async function saveSettings({ keepMode = false } = {}) {
         modeState = data;
         applyTooltipsPref(body.enable_tooltips);
         if (initialConfig) initialConfig.first_run_done = true;
+        if (!keepMode) {
+            const addonSel = gatherAddonsSelection(true);
+            if (addonsChanged(addonSel)) {
+                const ar = await applyAddons(addonSel);
+                if (ar.ok && ar.data && ar.data.items && ar.data.items.chrome && ar.data.items.chrome.installed) {
+                    showToast(updText('Estensione Chrome pronta: caricala da chrome://extensions (vedi Impostazioni › Estensioni e plugin).',
+                                      'Chrome extension ready: load it from chrome://extensions (see Settings › Extensions & plugins).'), 'info', 7000);
+                }
+            }
+        }
         const label = MODE_TEXT[data.saved] || data.saved;
         let msg = updText('Impostazioni salvate.', 'Settings saved.');
         if (welcome) msg = updText(`Modalità ${label} confermata.`, `${label} mode confirmed.`);
@@ -2541,6 +2696,43 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
     $('enable_tooltips').addEventListener('change', () => applyTooltipsPref($('enable_tooltips').checked));
+    // Estensioni Chrome e plugin Office: bottoni nella sezione Impostazioni > Estensioni e plugin
+    if ($('btnAddonsApply')) {
+        $('btnAddonsApply').addEventListener('click', async () => {
+            $('btnAddonsApply').disabled = true;
+            try {
+                const r = await applyAddons(gatherAddonsSelection(false), 'addonsApplyMsg');
+                if (r.ok) showToast(updText('Estensioni e plugin aggiornati.', 'Extensions and plugins updated.'), 'success', 3000);
+                else showToast(r.error || updText('Errore durante l\'aggiornamento.', 'Update failed.'), 'error', 5000);
+            } finally { $('btnAddonsApply').disabled = false; }
+        });
+    }
+    if ($('btnAddonCopyChrome')) {
+        $('btnAddonCopyChrome').addEventListener('click', () => {
+            const p = (addonsState && addonsState.items && addonsState.items.chrome && addonsState.items.chrome.path) || '';
+            if (!p) { showToast(updText('Attiva prima Google Chrome e clicca Applica.', 'Enable Google Chrome first and click Apply.'), 'warn', 3500); return; }
+            if (navigator.clipboard) navigator.clipboard.writeText(p).then(() => showToast(updText('Percorso estensione copiato.', 'Extension path copied.'), 'success', 2500));
+        });
+    }
+    if ($('btnAddonOpenChrome')) {
+        $('btnAddonOpenChrome').addEventListener('click', async () => {
+            const { ok, data } = await postJson('/api/addons/open-folder', { target: 'chrome' });
+            if (!ok) showToast((data && data.message) || updText('Installa prima l\'estensione Chrome.', 'Install the Chrome extension first.'), 'warn', 3500);
+        });
+    }
+    if ($('btnAddonOpenOffice')) {
+        $('btnAddonOpenOffice').addEventListener('click', async () => {
+            const { ok, data } = await postJson('/api/addons/open-folder', { target: 'office' });
+            if (!ok) showToast((data && data.message) || updText('Installa prima almeno un plugin Office.', 'Install at least one Office plugin first.'), 'warn', 3500);
+        });
+    }
+    if ($('btnAddonTrustCert')) {
+        $('btnAddonTrustCert').addEventListener('click', async () => {
+            const { ok, data } = await postJson('/api/addons/trust-cert', {});
+            showToast((data && data.message) || (ok ? updText('Certificato locale installato.', 'Local certificate installed.') : updText('Operazione non riuscita.', 'Operation failed.')), ok ? 'success' : 'warn', 5000);
+            loadAddonsStatus();
+        });
+    }
     // Prima apertura: la finestra fa da benvenuto e chiede la modalità operativa (predefinita Standalone)
     if (initialConfig && initialConfig.first_run_done !== true) openSettings({ welcome: true });
 

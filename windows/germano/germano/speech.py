@@ -1,8 +1,14 @@
 """Trascrizione vocale locale (speech-to-text) per i file audio: gestione del processo separato.
 
-Modello: OpenAI Whisper «small» (multilingue, licenza MIT) convertito in CTranslate2 con pesi INT8, eseguito da
-faster-whisper su CPU, 100% offline (models/whisper-small). Il parlato viene prima isolato dal silenzio (rilevatore
-vocale Silero, incluso in faster-whisper) e poi trascritto in segmenti con l'istante di inizio e di fine.
+Modelli (100% offline): NVIDIA Parakeet TDT 0.6B v3 in ONNX INT8 (models/parakeet-tdt-0.6b-v3, 25 lingue europee,
+tramite onnx-asr) e OpenAI Whisper convertito in CTranslate2 INT8 (models/whisper-*, faster-whisper). Di serie
+lavorano in ensemble: Whisper isola il parlato dal silenzio (rilevatore vocale Silero) e trascrive in segmenti con
+l'istante di inizio e di fine; Parakeet trascrive gli stessi segmenti e formats/audio.py sceglie il migliore.
+
+Concorrenza (2.00, MOT-16): un PriorityLock al posto del lock semplice. Una richiesta interattiva (allegato
+dell'Harness, client della rete) non aspetta la fine della registrazione in coda: la trascrizione in corso le cede il
+turno fra un blocco e l'altro (PriorityLock.yield_to_high) e il processo vocale la esegue subito, poi riprende.
+Ogni comando ha un numero di lavoro: gli eventi vengono smistati al richiedente giusto.
 
 Il lavoro avviene in un processo a parte (speech_worker.py), avviato solo quando arriva un file audio:
 - si avvia alla prima trascrizione; dopo 5 minuti senza richieste si chiude e libera la memoria;
@@ -22,7 +28,7 @@ import threading
 import time
 
 from . import common
-from .engine import NO_CANCEL
+from .engine import NO_CANCEL, PriorityLock, is_interactive
 
 MODEL_FOLDER_PREFIX = "whisper"          # models/whisper-small (la prima cartella «whisper*» che contiene model.bin)
 PARAKEET_FOLDER_PREFIX = "parakeet"      # models/parakeet-tdt-0.6b-v3 (ONNX INT8, 25 lingue europee)
@@ -30,6 +36,7 @@ IDLE_STOP_S = 300                        # processo chiuso dopo 5 minuti senza r
 START_TIMEOUT_S = 120
 STALL_TIMEOUT_S = 900                    # nessun evento dal processo per 15 minuti: trascrizione interrotta
 PROBE_TIMEOUT_S = 120
+CANCEL_GRACE_S = 60                      # attesa dell'annullamento ordinato di un lavoro quando ce n'e' un altro sospeso
 SPEED_MARGIN = 4.0                       # tempo concesso = durata x 4 + 10 minuti (CPU lente comprese)
 SPEED_BASE_S = 600
 REQUIRED = ("faster_whisper", "ctranslate2", "av")
@@ -96,9 +103,13 @@ class SpeechEngine:
         self.parakeet_dir, self.parakeet_manifest = locate_parakeet()
         self.missing = missing_packages(REQUIRED)
         self.missing_parakeet = missing_packages(REQUIRED_PARAKEET)
-        self._lock = threading.Lock()          # una trascrizione alla volta
+        self._lock = PriorityLock()            # una trascrizione alla volta, precedenza alle richieste interattive
+        self._proc_lock = threading.RLock()    # avvio, chiusura e scrittura verso il processo vocale
         self._proc = None
         self._events = None
+        self._routes = {}                      # numero di lavoro -> coda degli eventi del richiedente
+        self._job_seq = 0
+        self._active = 0                       # lavori in corso (compresa la trascrizione sospesa che ha ceduto il turno)
         self._job = None
         self._last_used = 0.0
         self._watcher = None
@@ -132,19 +143,25 @@ class SpeechEngine:
         return {"available": self.available, "running": self._running(),
                 "model": self.model_label(),
                 "whisper": self.has_whisper, "parakeet": self.has_parakeet,
+                "ensemble_ready": self.has_whisper and self.has_parakeet,
                 "quantization": m.get("quantization") or "INT8",
                 "runtime": "Ensemble Parakeet ONNX + faster-whisper" if (self.has_whisper and self.has_parakeet)
                 else ("onnx-asr (ONNX Runtime)" if self.has_parakeet else (m.get("runtime") or "faster-whisper (CTranslate2)")),
                 "reason": self.unavailable_reason() or None, "error": self.last_error,
                 "files": self.stats["files"], "audio_seconds": round(self.stats["audio_seconds"], 1)}
 
-    def model_label(self):
+    def _labels(self):
+        def label(name, quant):
+            # 2.00: i nomi dei manifesti dichiarano gia' la quantizzazione («... (ONNX INT8)»): non va ripetuta
+            return name if not quant or str(quant).lower() in name.lower() else f"{name} ({quant})"
         m = self.manifest or {}
         w_name = m.get("name") or (os.path.basename(self.model_dir) if self.model_dir else "Whisper")
-        w_lbl = f"{w_name} ({m['quantization']})" if m.get("quantization") else w_name
         pm = self.parakeet_manifest or {}
         p_name = pm.get("name") or "NVIDIA Parakeet TDT 0.6B v3"
-        p_lbl = f"{p_name} ({pm.get('quantization') or 'INT8'})"
+        return label(w_name, m.get("quantization")), label(p_name, pm.get("quantization") or "INT8")
+
+    def model_label(self):
+        w_lbl, p_lbl = self._labels()
         if self.has_whisper and self.has_parakeet:
             return f"Ensemble {p_lbl} + {w_lbl}"
         return p_lbl if self.has_parakeet else w_lbl
@@ -184,19 +201,24 @@ class SpeechEngine:
             except Exception:
                 pass
         events = queue.Queue()
+        routes = {}
 
-        def pump(p=proc, q=events):
+        def pump(p=proc, q=events, routes=routes):
             try:
                 for raw in p.stdout:
                     try:
-                        q.put(json.loads(raw.decode("utf-8", "replace")))
+                        ev = json.loads(raw.decode("utf-8", "replace"))
                     except ValueError:
                         continue
+                    dest = routes.get(ev.get("job")) if isinstance(ev, dict) else None
+                    (dest if dest is not None else q).put(ev)
             except Exception:
                 pass
             q.put({"ev": "closed"})
+            for dest in list(routes.values()):
+                dest.put({"ev": "closed"})
         threading.Thread(target=pump, daemon=True, name="trascrizione-eventi").start()
-        self._proc, self._events = proc, events
+        self._proc, self._events, self._routes = proc, events, routes
         t0 = time.time()
         while True:
             try:
@@ -223,17 +245,21 @@ class SpeechEngine:
             time.sleep(15)
             if not self._running():
                 return
-            if time.time() - self._last_used > IDLE_STOP_S and self._lock.acquire(blocking=False):
-                try:
-                    if self._running() and time.time() - self._last_used > IDLE_STOP_S:
-                        self.log("Trascrizione: nessuna richiesta da 5 minuti, il modello vocale esce dalla memoria.")
-                        self._kill(graceful=True)
-                        return
-                finally:
-                    self._lock.release()
+            with self._proc_lock:
+                if not self._active and self._running() and time.time() - self._last_used > IDLE_STOP_S:
+                    self.log("Trascrizione: nessuna richiesta da 5 minuti, il modello vocale esce dalla memoria.")
+                    self._kill(graceful=True)
+                    return
+
+    def _kill_proc(self, proc):
+        """Chiude il processo solo se e' ancora quello di chi lo chiede (non uno avviato dopo)."""
+        with self._proc_lock:
+            if self._proc is proc:
+                self._kill()
 
     def _kill(self, graceful=False):
-        proc, self._proc = self._proc, None
+        with self._proc_lock:
+            proc, self._proc = self._proc, None
         if proc is None:
             return
         try:
@@ -256,57 +282,109 @@ class SpeechEngine:
                 pass
 
     def stop(self):
-        with self._lock:
+        with self._proc_lock:
             self._kill(graceful=True)
 
     def _send(self, obj):
-        self._proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
-        self._proc.stdin.flush()
+        with self._proc_lock:
+            self._proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+            self._proc.stdin.flush()
+
+    def _cancel_job(self, job, q, proc):
+        """Annullamento di un lavoro. Da solo: il processo si ferma subito (come sempre). Se sotto c'e' una
+        trascrizione sospesa che gli ha ceduto il turno, si chiede al processo di annullare solo questo lavoro al
+        blocco successivo, cosi' la registrazione in coda non fallisce per l'arresto di una richiesta interattiva."""
+        with self._proc_lock:
+            alone = self._active <= 1
+        if alone:
+            self._kill_proc(proc)
+            return
+        try:
+            with self._proc_lock:
+                if self._proc is proc:
+                    self._send({"cmd": "cancel", "job": job})
+        except (OSError, ValueError):
+            self._kill_proc(proc)
+            return
+        deadline = time.time() + CANCEL_GRACE_S
+        while time.time() < deadline:
+            try:
+                ev = q.get(timeout=0.5)
+            except queue.Empty:
+                if proc.poll() is not None:
+                    return
+                continue
+            if ev.get("ev") in ("done", "error", "closed"):
+                return
+        self._kill_proc(proc)
 
     # ------------------------------------------------------------------ richieste
-    def _request(self, req, cancel, on_event, total_timeout):
-        """Invia un comando e legge gli eventi fino a «done». Solleva SpeechError; l'annullamento chiude il processo."""
+    def _request(self, req, cancel, on_event, total_timeout, high=False):
+        """Invia un comando e legge i SUOI eventi fino a «done». Solleva SpeechError; l'annullamento ferma il lavoro.
+        Da chiamare con self._lock acquisito. Un lavoro non interattivo cede il turno dopo ogni evento se una
+        richiesta interattiva sta aspettando (il processo vocale la esegue fra un blocco e l'altro)."""
         cancel = cancel or NO_CANCEL
-        self._start()
-        try:
-            self._send(req)
-        except (OSError, ValueError):
-            self._kill()
-            self._start()                      # processo chiuso nel frattempo (riposo): un nuovo tentativo
-            self._send(req)
-        started = last = time.time()
-        while True:
+        q = queue.Queue()
+        with self._proc_lock:
+            self._start()
+            self._job_seq += 1
+            job = self._job_seq
+            msg = dict(req, job=job, priority="high" if high else "normal")
+            self._routes[job] = q
             try:
-                cancel.check()
-            except Exception:
-                self._kill()                   # arresto o tempo scaduto: il processo si ferma subito
-                raise
-            try:
-                ev = self._events.get(timeout=0.5)
-            except queue.Empty:
-                now = time.time()
-                if now - last > STALL_TIMEOUT_S or (total_timeout and now - started > total_timeout):
-                    self._kill()
-                    raise SpeechError("Trascrizione interrotta: il modello vocale non ha prodotto risultati per "
-                                      "troppo tempo.") from None
-                continue
-            last = time.time()
-            kind = ev.get("ev")
-            if kind == "closed":
+                self._send(msg)
+            except (OSError, ValueError):
                 self._kill()
-                raise SpeechError("Il processo della trascrizione si e' chiuso in modo inatteso (file audio "
-                                  "danneggiato o memoria insufficiente). Dettagli in state/trascrizione.log.")
-            if kind == "error":
-                raise SpeechError(self._message(ev))
-            if kind == "done":
-                return ev
-            on_event(ev)
+                self._start()                  # processo chiuso nel frattempo (riposo): un nuovo tentativo
+                self._routes[job] = q
+                self._send(msg)
+            proc, routes = self._proc, self._routes
+            self._active += 1
+        started = last = time.time()
+        try:
+            while True:
+                try:
+                    cancel.check()
+                except Exception:
+                    self._cancel_job(job, q, proc)     # arresto o tempo scaduto
+                    raise
+                try:
+                    ev = q.get(timeout=0.5)
+                except queue.Empty:
+                    now = time.time()
+                    if proc.poll() is not None:
+                        ev = {"ev": "closed"}          # processo terminato senza avvisare questa coda
+                    elif now - last > STALL_TIMEOUT_S or (total_timeout and now - started > total_timeout):
+                        self._kill_proc(proc)
+                        raise SpeechError("Trascrizione interrotta: il modello vocale non ha prodotto risultati per "
+                                          "troppo tempo.") from None
+                    else:
+                        continue
+                last = time.time()
+                kind = ev.get("ev")
+                if kind == "closed":
+                    self._kill_proc(proc)
+                    raise SpeechError("Il processo della trascrizione si e' chiuso in modo inatteso (file audio "
+                                      "danneggiato o memoria insufficiente). Dettagli in state/trascrizione.log.")
+                if kind == "error":
+                    raise SpeechError(self._message(ev))
+                if kind == "done":
+                    return ev
+                on_event(ev)
+                if not high and self._lock.yield_to_high():
+                    last = time.time()                 # il tempo passato a cedere il turno non e' uno stallo
+        finally:
+            with self._proc_lock:
+                self._active -= 1
+                routes.pop(job, None)
 
     @staticmethod
     def _message(ev):
         kind, detail = ev.get("kind"), str(ev.get("message") or "")
         if kind == "too_long":
             return f"too_long:{float(ev.get('duration') or 0):.0f}"
+        if kind == "cancelled":
+            return "Trascrizione annullata."
         if kind == "memory":
             return "Memoria insufficiente per trascrivere questa registrazione: dividila in parti piu' brevi."
         if kind == "decode":
@@ -318,17 +396,19 @@ class SpeechEngine:
     def probe(self, path, cancel=None):
         """Formato e metadati incorporati (tag ID3, commenti Vorbis, atomi MP4...) senza trascrivere."""
         box = {}
-        with self._lock:
-            try:
-                self._request({"cmd": "probe", "path": os.path.abspath(path)}, cancel,
-                              lambda ev: box.update(ev) if ev.get("ev") == "probe" else None, PROBE_TIMEOUT_S)
-            finally:
-                self._last_used = time.time()
+        high = is_interactive()
+        self._lock.acquire(high)
+        try:
+            self._request({"cmd": "probe", "path": os.path.abspath(path)}, cancel,
+                          lambda ev: box.update(ev) if ev.get("ev") == "probe" else None, PROBE_TIMEOUT_S, high=high)
+        finally:
+            self._last_used = time.time()
+            self._lock.release()
         return {"format": box.get("format") or {}, "tags": box.get("tags") or {}}
 
     def transcribe(self, path, settings=None, cancel=None, progress=None, extend=None):
         """Trascrive un file audio. Restituisce {segments: [(inizio, fine, testo)], language, language_probability,
-        duration, speech, format, tags, model, seconds}. `extend(secondi)`: il chiamante sposta in avanti il proprio
+        duration, speech, format, tags, model, seconds, ensemble: {requested, active, reason}, alt_failed}. `extend(secondi)`: il chiamante sposta in avanti il proprio
         tempo massimo in base alla durata della registrazione."""
         settings = settings or {}
         language = settings.get("speech_language") or "auto"
@@ -337,8 +417,10 @@ class SpeechEngine:
             engine_pref = "ensemble"
         max_minutes = int(settings.get("speech_max_minutes") or common.DEFAULT_SETTINGS["speech_max_minutes"])
         out = {"segments": [], "alt_segments": [], "format": {}, "tags": {}, "language": None,
-               "language_probability": None, "duration": 0.0, "speech": 0.0, "model": self.model_label()}
+               "language_probability": None, "duration": 0.0, "speech": 0.0, "model": self.model_label(),
+               "ensemble": {}, "alt_failed": 0, "words": []}
         t0 = time.time()
+        w_lbl, p_lbl = self._labels()
 
         max_ext = (max_minutes * 60 + 5) * SPEED_MARGIN + SPEED_BASE_S
 
@@ -363,30 +445,37 @@ class SpeechEngine:
                 out["speech"] = float(ev.get("speech") or 0)
                 if ev.get("model_label"):
                     out["model"] = str(ev["model_label"])
+                if isinstance(ev.get("ensemble"), dict):
+                    out["ensemble"] = ev["ensemble"]
             elif kind == "segment":
                 out["segments"].append((float(ev["start"]), float(ev["end"]), str(ev["text"])))
                 out["alt_segments"].append(str(ev.get("alt_text") or ""))
+                out["words"].append(ev.get("words") or [])
                 if progress and out["duration"]:
                     progress(f"audio: trascrizione {_clock(ev['end'])} di {_clock(out['duration'])}")
 
         req = {"cmd": "transcribe", "path": os.path.abspath(path),
                "model_dir": self.model_dir if self.has_whisper else None,
                "parakeet_dir": self.parakeet_dir if self.has_parakeet else None,
-               "speech_engine": engine_pref,
+               "speech_engine": engine_pref, "whisper_label": w_lbl, "parakeet_label": p_lbl,
+               "word_timestamps": bool(settings.get("_word_timestamps")),
                "threads": self.threads, "compute_type": "int8", "language": None if language == "auto" else language,
                "max_seconds": max_minutes * 60}
-        with self._lock:
-            try:
-                self._request(req, cancel, on_event, None)
-            except SpeechError as e:
-                self.last_error = str(e)
-                if str(e).startswith("too_long:"):
-                    raise SpeechError(f"Registrazione troppo lunga ({_clock(float(str(e)[9:]))}): il massimo e' "
-                                      f"{max_minutes} minuti («speech_max_minutes» in config.json). Dividila in "
-                                      "parti piu' brevi.") from None
-                raise
-            finally:
-                self._last_used = time.time()
+        high = is_interactive()
+        self._lock.acquire(high)
+        try:
+            done = self._request(req, cancel, on_event, None, high=high) or {}
+            out["alt_failed"] = int(done.get("alt_failed") or 0)
+        except SpeechError as e:
+            self.last_error = str(e)
+            if str(e).startswith("too_long:"):
+                raise SpeechError(f"Registrazione troppo lunga ({_clock(float(str(e)[9:]))}): il massimo e' "
+                                  f"{max_minutes} minuti («speech_max_minutes» in config.json). Dividila in "
+                                  "parti piu' brevi.") from None
+            raise
+        finally:
+            self._last_used = time.time()
+            self._lock.release()
         out["seconds"] = round(time.time() - t0, 1)
         self.last_error = None
         self.stats["files"] += 1

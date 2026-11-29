@@ -8,11 +8,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import common, formats
+from . import common, custom_labels, formats
 from .analyzer import Unit, apply_replacements
 from .engine import CancelledError, CancelToken, interactive_scope
-from .remote_engine import API_VERSION, TEXT_SETTINGS, EngineUnavailable
-from .vault import contains_strict_tags, contains_tags, restore_text
+from .remote_engine import API_REVISION, API_VERSION, TEXT_SETTINGS, EngineUnavailable
+from .vault import contains_strict_tags, restore_text
 
 MAX_BODY = 700 * 1024 * 1024
 REQUEST_TIMEOUT = 900
@@ -100,8 +100,47 @@ def _local_engine(daemon):
 def handle_engine_info(daemon):
     eng = _local_engine(daemon)
     info = dict(getattr(eng, "info", {}) or {})
-    info.update(api=API_VERSION, engine_ready=True, engine_mode="local")
+    # 2.00 (SIS-06): capacita', politica e limiti dichiarati; «api» resta 1 per i client delle versioni precedenti
+    info.update(api=API_VERSION, api_revision=API_REVISION, engine_ready=True, engine_mode="local",
+                settings=list(TEXT_SETTINGS) + list(SHARED_MEDIA_SETTINGS),
+                policy={"compliance_mode": daemon.settings.get("compliance_mode"),
+                        "locked": common.options_locked(daemon.settings)},
+                limits={"texts": ENGINE_MAX_TEXTS, "chars": ENGINE_MAX_CHARS, "image_bytes": ENGINE_MAX_IMAGE,
+                        "audio_bytes": ENGINE_MAX_AUDIO, "custom_labels": custom_labels.MAX_LABELS,
+                        "speech_max_minutes": int(daemon.settings.get("speech_max_minutes") or 240)})
     return info
+
+
+SHARED_MEDIA_SETTINGS = ("ocr_mode", "speech_language", "speech_max_minutes", "speech_engine")
+
+
+def shared_settings(daemon, raw, keys):
+    """Impostazioni di UNA richiesta del motore condiviso (2.00, SIS-06). Vale la scelta del client, validata come
+    in config.json (quindi con i tetti del registro: categorie personalizzate, minuti di audio), MA:
+    - i limiti di risorse sono quelli del server (server_limit: mai piu' minuti di audio di quanti ne consente);
+    - se il server e' in profilo PA o ha le impostazioni bloccate, il client non puo' scendere sotto la sua politica:
+      un modello acceso sul server resta acceso, la soglia non sale, le categorie personalizzate del server si
+      aggiungono a quelle del client, gli ensemble restano completi."""
+    server = daemon.settings
+    locked = common.options_locked(server)
+    out = {}
+    for k in keys:
+        spec = common.SETTINGS_BY_KEY[k]
+        mine = server.get(k, spec.default)
+        value = common._validate_value(k, raw.get(k, mine), spec.default)
+        if spec.server_limit == "min":
+            value = min(value, mine)
+        if locked:
+            if spec.kind == "bool":
+                value = bool(value) or bool(mine)
+            elif spec.kind == "float":
+                value = min(float(value), float(mine))
+            elif spec.kind == "labels":
+                value = custom_labels.normalize(custom_labels.split(mine) + custom_labels.split(value))
+            elif spec.pa is not None or spec.kind == "enum":
+                value = mine
+        out[k] = value
+    return out
 
 
 def handle_engine_classify(daemon, body):
@@ -113,9 +152,7 @@ def handle_engine_classify(daemon, body):
     if sum(len(t) for t in texts) > ENGINE_MAX_CHARS:
         raise ValueError("richiesta troppo grande per il motore condiviso")
     raw = body.get("settings") if isinstance(body.get("settings"), dict) else {}
-    # Vale la politica del client (modelli e soglia), validata come se fosse in config.json.
-    settings = {k: common._validate_value(k, raw.get(k, daemon.settings.get(k)), common.DEFAULT_SETTINGS[k])
-                for k in TEXT_SETTINGS}
+    settings = shared_settings(daemon, raw, TEXT_SETTINGS)
     cancel = CancelToken(deadline=time.time() + REQUEST_TIMEOUT, stop_check=daemon.should_stop)
     res = eng.classify_many(texts, settings, cancel)
     return {"results": [[[int(s[0]), int(s[1]), str(s[2]), float(s[3])] for s in spans] for spans in res]}
@@ -138,11 +175,12 @@ def handle_engine_image(daemon, body, kind):
     except Exception as e:
         raise ValueError(f"immagine non valida o troppo grande: {type(e).__name__}") from None
     if kind == "ocr":
-        ocr_mode = common._validate_value("ocr_mode", body.get("ocr_mode") or daemon.settings.get("ocr_mode"),
-                                          common.DEFAULT_SETTINGS["ocr_mode"])
+        ocr_mode = shared_settings(daemon, {"ocr_mode": body.get("ocr_mode")} if body.get("ocr_mode") else {},
+                                   ("ocr_mode",))["ocr_mode"]
         out = eng.ocr(np.asarray(img), mode=ocr_mode)
         return {"results": [[[[float(p[0]), float(p[1])] for p in box], str(text), float(conf)]
-                            for box, text, conf in out or []]}
+                            for box, text, conf in out or []],
+                "rotation": int(getattr(out, "rotation", 0) or 0)}
     if kind == "faces":
         out = eng.detect_faces(np.asarray(img))
     elif kind == "signatures":
@@ -170,8 +208,7 @@ def handle_engine_transcribe(daemon, body):
     if not size or size > ENGINE_MAX_AUDIO:
         raise ValueError("file audio mancante o troppo grande")
     raw = body.get("settings") if isinstance(body.get("settings"), dict) else {}
-    settings = {k: common._validate_value(k, raw.get(k, daemon.settings.get(k)), common.DEFAULT_SETTINGS[k])
-                for k in ("speech_language", "speech_max_minutes", "speech_engine")}
+    settings = shared_settings(daemon, raw, ("speech_language", "speech_max_minutes", "speech_engine"))
     name = common.safe_filename(body.get("filename") or "audio.bin", max_len=80)
     ctx = _ctx(daemon, "anonymize", op=body.get("op"))
     with ctx.tempdir() as d:
@@ -190,6 +227,7 @@ def handle_engine_transcribe(daemon, body):
     res["segments"] = [[float(s), float(e), str(t)] for s, e, t in res.get("segments") or []]
     if res.get("alt_segments"):
         res["alt_segments"] = [str(x or "") for x in res.get("alt_segments") or []]
+    res.pop("words", None)
     return res
 
 
@@ -254,13 +292,17 @@ def handle_extract_text(daemon, body):
 
 
 def _client_settings(daemon, options):
-    """Impostazioni per UNA richiesta con le opzioni scelte da un client della rete (Remote Control, Germano Client).
-    Profilo PA o lock_settings: le opzioni dei client non valgono, restano quelle del server."""
+    """Impostazioni per UNA richiesta con le opzioni scelte da un client della rete (Remote Control, Germano Client)
+    o da un'estensione locale (Chrome, Word, Excel, PowerPoint). Profilo PA o lock_settings: restano quelle del server."""
     base = dict(daemon.settings)
     if not isinstance(options, dict) or common.options_locked(base):
         return base, None
     settings, label = common.options_to_settings(common.validate_options(options, base))
     base.update(settings)
+    if isinstance(options.get("custom_pii_labels"), str):
+        base["custom_pii_labels"] = common._validate_value(
+            "custom_pii_labels", options["custom_pii_labels"], base.get("custom_pii_labels", "")
+        )
     return base, label
 
 

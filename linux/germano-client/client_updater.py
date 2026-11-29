@@ -16,6 +16,13 @@ installer accanto. Comportamento predefinito, senza finestre né avvisi che inte
 Il collegamento al server (client_config.json) resta com'e'. Per i collaudi: GERMANO_UPDATE_URL (mirror o server di
 prova; HTTP solo verso questo computer) e GERMANO_OFFLINE=1 (nessun controllo).
 
+Dalla 2.00 (rilievo INT-03) l'indice deve essere FIRMATO: accanto a version.json c'e' version.json.sig, firma Ed25519
+dei byte esatti dell'indice fatta con la chiave privata del fondatore (mai nei sorgenti ne' sul server). Il client
+contiene solo le chiavi pubbliche (update_keys.py, identico a quello della suite). Con una firma valida gli
+aggiornamenti seguono le impostazioni; senza firma, con firma non valida o di una chiave sconosciuta l'aggiornamento
+viene solo SEGNALATO: nessun download e nessuna installazione automatica (resta possibile chiederlo a mano).
+L'aggiornamento automatico («auto_update») e' spento finche' non lo si accende nelle impostazioni.
+
 Uso dal lanciatore: client_updater.py --install-update   (codice 10 = installer avviato, il lanciatore si chiude)
 """
 import hashlib
@@ -31,6 +38,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+try:
+    import update_keys                   # stessa cartella del client (specchio di germano/update_keys.py della suite)
+except ImportError:                      # importato come modulo di un pacchetto (collaudi)
+    from . import update_keys
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -50,9 +62,9 @@ EXT = {"windows": "exe", "macos": "pkg", "linux": "deb"}
 def get_version():
     try:
         with open(os.path.join(BASE_DIR, "VERSION"), encoding="utf-8-sig") as f:
-            return f.read().strip() or "1.10"
+            return f.read().strip() or "2.00"
     except OSError:
-        return "1.10"
+        return "2.00"
 
 
 def platform():
@@ -241,6 +253,24 @@ def _get(url, timeout=30):
     raise UpdateError("Troppi reindirizzamenti dal server degli aggiornamenti.")
 
 
+def auto_update_enabled(cfg):
+    """2.00: l'aggiornamento automatico vale solo se acceso esplicitamente (e comunque solo con un indice firmato)."""
+    return (cfg or {}).get("auto_update", False) is True
+
+
+def index_signed(base, index_bytes):
+    """True se version.json.sig e' una firma Ed25519 valida dei byte dell'indice appena letti, fatta con una delle
+    chiavi pubbliche incluse nel client. Qualsiasi problema (file assente, rete, formato) = indice non firmato."""
+    if not update_keys.UPDATE_PUBLIC_KEYS:
+        return False
+    try:
+        with _get(urllib.parse.urljoin(base, update_keys.SIGNATURE_FILE), timeout=15) as r:
+            sig = r.read(update_keys.MAX_SIGNATURE_BYTES + 1)
+    except Exception:
+        return False
+    return update_keys.verify_index(index_bytes, sig)
+
+
 def parse_index(data, base):
     if not isinstance(data, dict):
         return None
@@ -420,7 +450,7 @@ class ClientUpdater:
             snap = dict(self.state)
         cfg = self.settings() or {}
         snap.update(check_updates=cfg.get("check_updates", True) is not False,
-                    auto_update=cfg.get("auto_update", True) is not False)
+                    auto_update=auto_update_enabled(cfg), signing_keys=len(update_keys.UPDATE_PUBLIC_KEYS))
         if snap.get("state") == "ready" and snap.get("manual"):
             ready = read_ready() or {}
             snap["package"] = os.path.basename(ready.get("installer") or "")
@@ -448,7 +478,7 @@ class ClientUpdater:
                 if not manual and cfg.get("check_updates", True) is False:
                     continue
                 try:
-                    self.check(manual, auto_download=cfg.get("auto_update", True) is not False or manual)
+                    self.check(manual, auto_download=auto_update_enabled(cfg) or manual)
                 except UpdateError as e:
                     self._set(state="error", error=str(e), progress=None)
                     ulog(f"Aggiornamento non riuscito: {e}")
@@ -472,17 +502,27 @@ class ClientUpdater:
         self._set(state="checking", error=None)
         base = source()[0]
         with _get(urllib.parse.urljoin(base, "version.json"), timeout=15) as r:
-            try:
-                release = parse_index(json.loads(r.read(1 << 20).decode("utf-8-sig")), base)
-            except ValueError:
-                release = None
+            body = r.read((1 << 20) + 1)
+        try:
+            release = parse_index(json.loads(body.decode("utf-8-sig")), base) if len(body) <= 1 << 20 else None
+        except ValueError:
+            release = None
         self._set(checked_at=time.time(), latest=(release or {}).get("version") or get_version(),
                   notes=(release or {}).get("notes"), checked_manual=manual)
         if not release or not is_newer(release["version"], get_version()):
             self._set(state="uptodate", available=False)
             return self.snapshot()
-        self._set(state="available", available=True)
-        ulog(f"Disponibile Germano AI Client {release['version']}: {release['url']}")
+        signed = index_signed(base, body)
+        release["signed"] = signed
+        self._set(state="available", available=True, signed=signed, unsigned_notice=False)
+        ulog(f"Disponibile Germano AI Client {release['version']}: {release['url']} "
+             f"(indice {'firmato' if signed else 'NON firmato'})")
+        if not signed and not manual:
+            # 2.00 (INT-03): senza una firma valida dell'indice l'aggiornamento viene solo segnalato
+            self._set(error=None, unsigned_notice=True)
+            ulog("Indice degli aggiornamenti senza firma valida: nessun download automatico. L'aggiornamento resta "
+                 "disponibile su richiesta.")
+            return self.snapshot()
         if auto_download:
             self.download(release, manual=manual)
         return self.snapshot()
@@ -558,6 +598,7 @@ class ClientUpdater:
         _remove(FAILED_FILE)
         _write_json(READY_FILE, {"version": release["version"], "installer": path, "downloaded": time.time(),
                                  "attempts": 0, "sha256": digest.hexdigest(),
+                                 "signed": bool(release.get("signed")), "manual": bool(manual),
                                  "verified": "sha256" if expected_sha else ("size" if declared else "structure")})
         _remove(RESULT_FILE)
         self._set(state="ready", progress=None, latest=release["version"], available=True, staged=True,
@@ -597,7 +638,9 @@ def launch_install():
 
 def should_auto_install():
     ready = read_ready()
-    return platform() == "windows" and bool(ready) and int(ready.get("attempts") or 0) == 0
+    # 2.00 (INT-03): si installa da solo solo un pacchetto arrivato da un indice firmato o scaricato su richiesta
+    return (platform() == "windows" and bool(ready) and int(ready.get("attempts") or 0) == 0
+            and bool(ready.get("signed") or ready.get("manual")))
 
 
 def main(argv=None):

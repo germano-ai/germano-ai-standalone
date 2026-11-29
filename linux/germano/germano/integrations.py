@@ -377,14 +377,41 @@ def path_policy(lang="it"):
     }
 
 
+# Estensioni ammesse per «output_path» (2.00, rilievo INT-07): elenco CHIUSO di formati di documento e di dati. Prima
+# l'estensione era libera: germano_deanonymize_text con un testo senza etichette e un output_path come
+# «...\\Documents\\WindowsPowerShell\\Microsoft.PowerShell_profile.ps1» scriveva codice eseguito al prossimo avvio di
+# PowerShell. Mai script, eseguibili, collegamenti o file di configurazione della shell.
+TEXT_OUTPUT_EXTS = frozenset({".txt", ".md", ".markdown", ".log", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml",
+                              ".yml", ".srt", ".vtt", ".rst", ".tex", ".html", ".htm"})
+OUTPUT_EXTS = TEXT_OUTPUT_EXTS | frozenset({
+    ".pdf", ".rtf", ".eml", ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx", ".pptm",
+    ".potx", ".potm", ".ppsx", ".ppsm", ".odt", ".ods", ".odp", ".ott", ".ots", ".otp", ".odg", ".doc", ".xls", ".ppt",
+    ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".tif", ".tiff", ".webp", ".gif",
+    ".zip", ".tar", ".tgz", ".tbz2", ".tbz", ".txz", ".gz", ".bz2", ".xz", ".7z", ".p7m"})
+
+
+def _check_output_ext(real, exts):
+    name = os.path.basename(real)
+    ext = os.path.splitext(name)[1].lower()
+    if ":" in name or name != name.rstrip(" .") or ext not in exts:
+        raise ToolError("extension_not_allowed",
+                        f"Estensione «{ext or '(nessuna)'}» non consentita per output_path: sono ammessi solo "
+                        "documenti e dati (" + ", ".join(sorted(exts))[:160] + "...). Senza output_path il risultato va "
+                        "nella cartella output di Germano con il nome originale.",
+                        f"Extension «{ext or '(none)'}» is not allowed for output_path: only documents and data files "
+                        "are accepted. Without output_path the result goes to Germano's output folder with the "
+                        "original name.", status=403)
+
+
 def _hidden_parts(real, root):
     rel = os.path.relpath(real, root)
     return any(part.startswith(".") for part in rel.split(os.sep) if part not in ("", "."))
 
 
-def check_path(raw, ctx, output=False, overwrite=False):
+def check_path(raw, ctx, output=False, overwrite=False, exts=OUTPUT_EXTS):
     """Percorso reale e verificato per un file indicato da chi chiama (ToolError se non consentito).
-    output=True: destinazione da scrivere (la cartella deve esistere; un file esistente solo con overwrite)."""
+    output=True: destinazione da scrivere (la cartella deve esistere; un file esistente solo con overwrite;
+    estensione nell'elenco chiuso `exts`, None = nessun controllo: solo per la cartella output di Germano)."""
     if not ctx.local:
         raise ToolError("path_not_allowed_remote",
                         "I percorsi dei file valgono solo da questo computer: dalla rete invia il contenuto in "
@@ -423,6 +450,8 @@ def check_path(raw, ctx, output=False, overwrite=False):
         if not os.path.isdir(parent):
             raise ToolError("invalid_path", "La cartella di destinazione non esiste.",
                             "The destination folder does not exist.")
+        if exts is not None:
+            _check_output_ext(real, exts)
         if os.path.exists(real) and not overwrite:
             raise ToolError("output_exists", "Il file di destinazione esiste gia': scegli un altro nome o usa "
                                              "overwrite=true.",
@@ -645,20 +674,23 @@ def _deliver(tmp_out, produced_name, args, ctx, prefix, source=None):
     risposta ne riporta il percorso; un file arrivato in base64 torna in base64."""
     out = {"filename": produced_name, "bytes": os.path.getsize(tmp_out)}
     dest_raw = args.get("output_path")
+    # elenco chiuso delle estensioni solo per un output_path indicato da chi chiama; la cartella output di Germano
+    # (percorso scelto da Germano, come nella Dashboard) conserva il nome e l'estensione del file d'origine
+    exts = OUTPUT_EXTS if dest_raw is not None else None
     if dest_raw is None and source is not None:
         os.makedirs(common.OUTPUT_DIR, exist_ok=True)
         dest_raw = common.unique_path(os.path.join(common.OUTPUT_DIR, prefix + produced_name))
     want_b64 = _opt_bool(args, "return_content", dest_raw is None, ctx)
     if dest_raw is not None:
         overwrite = _opt_bool(args, "overwrite", False, ctx)
-        dest = check_path(dest_raw, ctx, output=True, overwrite=overwrite)
+        dest = check_path(dest_raw, ctx, output=True, overwrite=overwrite, exts=exts)
         if os.path.isdir(dest):
             dest = os.path.join(dest, prefix + produced_name)
-            dest = check_path(dest, ctx, output=True, overwrite=overwrite)
+            dest = check_path(dest, ctx, output=True, overwrite=overwrite, exts=exts)
         else:
             dest = _final_name(dest, prefix + produced_name, produced_name)
             if dest != os.path.realpath(dest_raw.strip()):
-                dest = check_path(dest, ctx, output=True, overwrite=overwrite)
+                dest = check_path(dest, ctx, output=True, overwrite=overwrite, exts=exts)
         tmp_dest = f"{dest}.{uuid.uuid4().hex[:8]}.germano-part"
         try:
             shutil.copyfile(tmp_out, tmp_dest)
@@ -748,9 +780,38 @@ def _restore_source(args, ctx, found, limit, full_scope=False):
                         "«restore_scope» (restituito da germano_anonymize_*) oppure «mapping».",
                         "From the network restoration only covers the data of your own anonymization: send "
                         "«restore_scope» (returned by germano_anonymize_*) or «mapping».", status=403)
+    # 2.00 (INT-02): anche da questo computer (MCP stdio/HTTP, API v1, UTCP) il ripristino dall'INTERO Vault e'
+    # spento di serie. Chi chiama e' di norma un assistente collegato a un modello nel cloud: le etichette sono
+    # sequenziali, quindi un testo «[PERSONA_1] ... [PERSONA_N]» gli avrebbe restituito tutte le persone del Vault.
+    if not unscoped_restore_allowed():
+        raise ToolError("scope_required",
+                        "Il ripristino vale solo per i dati di una tua anonimizzazione: indica «restore_scope» "
+                        "(restituito da germano_anonymize_*) oppure «mapping». Il ripristino dall'intero Vault e' "
+                        "disattivato di serie; chi amministra questo computer puo' consentirlo con "
+                        "«mcp_restore_unscoped»: true in config.json (il testo ripristinato viene comunque scritto "
+                        "solo su file, mai restituito a chi chiama).",
+                        "Restoration only covers the data of your own anonymization: send «restore_scope» (returned "
+                        "by germano_anonymize_*) or «mapping». Restoring from the whole Vault is off by default; the "
+                        "administrator of this computer can allow it with «mcp_restore_unscoped»: true in "
+                        "config.json (the restored text is still written to a file only, never returned to the "
+                        "caller).", status=403)
     if full_scope:
         return dict(tag_map), "vault"
     return {t: tag_map[t] for t in found if t in tag_map}, "vault"
+
+
+def unscoped_restore_allowed():
+    """True se l'amministratore ha consentito il ripristino dall'intero Vault alle integrazioni di questo computer."""
+    try:
+        return bool(common.load_config().get("mcp_restore_unscoped", False))
+    except Exception:
+        return False
+
+
+def _withhold_unscoped(source, args):
+    """Con il ripristino dall'intero Vault (source «vault») i dati in chiaro non tornano mai a chi chiama: serve
+    output_path. Restituisce True se il testo ripristinato va trattenuto."""
+    return source == "vault"
 
 
 def _count_restored(texts, tag_map):
@@ -995,10 +1056,11 @@ def h_deanonymize_text(args, ctx):
     if dest_raw is not None:
         if not single:
             raise _invalid(ctx, "«output_path» vale solo con «text».", "«output_path» works only with «text».")
-        dest = check_path(dest_raw, ctx, output=True, overwrite=_opt_bool(args, "overwrite", False, ctx))
+        dest = check_path(dest_raw, ctx, output=True, overwrite=_opt_bool(args, "overwrite", False, ctx),
+                          exts=TEXT_OUTPUT_EXTS)
         if os.path.isdir(dest):
             dest = check_path(os.path.join(dest, "ripristinato.txt"), ctx, output=True,
-                              overwrite=_opt_bool(args, "overwrite", False, ctx))
+                              overwrite=_opt_bool(args, "overwrite", False, ctx), exts=TEXT_OUTPUT_EXTS)
         tmp_dest = f"{dest}.{uuid.uuid4().hex[:8]}.germano-part"
         try:
             with open(tmp_dest, "w", encoding="utf-8", newline="") as f:
@@ -1010,8 +1072,16 @@ def h_deanonymize_text(args, ctx):
         finally:
             common.remove_quietly(tmp_dest)
         out["output_path"] = dest
-        if _opt_bool(args, "return_text", False, ctx):
+        if _opt_bool(args, "return_text", False, ctx) and not _withhold_unscoped(source, args):
             out["restored_text"] = restored[0]
+    elif _withhold_unscoped(source, args):
+        # ripristino senza ambito: solo i conteggi; il testo in chiaro si ottiene soltanto su file (output_path)
+        out["restored_text_withheld"] = True
+        out["hint"] = ("Ripristino dall'intero Vault: il testo non viene restituito. Indica output_path per scriverlo "
+                       "su questo computer, oppure restore_scope o mapping per riceverlo."
+                       if ctx.lang == "it" else
+                       "Restoration from the whole Vault: the text is not returned. Use output_path to write it on "
+                       "this computer, or restore_scope or mapping to receive it.")
     elif single:
         out["restored_text"] = restored[0]
     else:
@@ -1030,6 +1100,15 @@ def h_deanonymize_file(args, ctx):
     try:
         found = _found_tags([formats.sample_text(staged)])
         tag_map, src = _restore_source(args, ctx, found, MAX_RESTORE_FILE_TAGS, full_scope=True)
+        if _withhold_unscoped(src, args) and source is None and args.get("output_path") is None:
+            raise ToolError("output_path_required",
+                            "Ripristino dall'intero Vault: il file ripristinato non viene restituito a chi chiama. "
+                            "Indica output_path (o file_path) su questo computer, oppure restore_scope o mapping.",
+                            "Restoration from the whole Vault: the restored file is not returned to the caller. Use "
+                            "output_path (or file_path) on this computer, or restore_scope or mapping.", status=403)
+        if _withhold_unscoped(src, args):
+            args = dict(args, return_content=False)
+            preview = 0
         os.makedirs(tmp_dir, exist_ok=True)
         out_tmp = os.path.join(tmp_dir, name)
         fctx = formats.Ctx("restore", common.load_config(), tag_map=tag_map)
@@ -1301,6 +1380,8 @@ OUT_STATUS = _obj({
 # ------------------------------------------------------------------------------------------------ registro canonico
 _RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 _RW = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+# strumenti che con overwrite=true sostituiscono un file esistente (2.00, INT-07): dichiarati distruttivi
+_RWD = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
 
 TOOLS = [
     {"name": "germano_anonymize_text", "title": "Anonymize text (input)", "route": "anonymize-text", "method": "POST",
@@ -1316,7 +1397,7 @@ TOOLS = [
                                             "(contains personal data: keep it local).", False)}),
      "output": OUT_ANON_TEXT},
     {"name": "germano_anonymize_file", "title": "Anonymize file (input)", "route": "anonymize-file", "method": "POST",
-     "tags": ["input", "anonymize", "privacy", "file"], "annotations": _RW, "average_response_size": 2000,
+     "tags": ["input", "anonymize", "privacy", "file"], "annotations": _RWD, "average_response_size": 2000,
      "handler": h_anonymize_file,
      "description": "INPUT step for documents: anonymize a file keeping its format (PDF, DOCX, XLSX, PPTX, ODT, ODS, "
                     "ODP, RTF, EML, TXT, CSV, JSON, HTML, XML, images with OCR, faces and signatures, audio with "
@@ -1355,7 +1436,7 @@ TOOLS = [
                     "include_values": _bool("Include the detected values in the findings.", False)}),
      "output": OUT_LEAK},
     {"name": "germano_deanonymize_text", "title": "Restore original data in text (output)", "route": "deanonymize-text",
-     "method": "POST", "tags": ["output", "deanonymize", "vault"], "annotations": _RW, "average_response_size": 600,
+     "method": "POST", "tags": ["output", "deanonymize", "vault"], "annotations": _RWD, "average_response_size": 600,
      "handler": h_deanonymize_text,
      "description": "OUTPUT step of a workflow: restore the original data in a text produced by an external system or "
                     "AI that contains Germano placeholders ([PERSONA_1]...). Only the placeholders present in the text "
@@ -1371,7 +1452,7 @@ TOOLS = [
                         return_text=_bool("With output_path, also return the restored text.", False))),
      "output": OUT_DEANON_TEXT},
     {"name": "germano_deanonymize_file", "title": "Restore original data in file (output)", "route": "deanonymize-file",
-     "method": "POST", "tags": ["output", "deanonymize", "vault", "file"], "annotations": _RW,
+     "method": "POST", "tags": ["output", "deanonymize", "vault", "file"], "annotations": _RWD,
      "average_response_size": 1500, "handler": h_deanonymize_file,
      "description": "OUTPUT step for documents: restore the original data in a file produced by an external system or "
                     "AI (TXT, MD, HTML, DOCX, XLSX, PPTX, ODT, PDF text, CSV, JSON, EML...) that contains Germano "
@@ -1405,7 +1486,6 @@ TOOLS = [
      "input": _obj({}), "output": OUT_STATUS},
 ]
 BY_NAME = {t["name"]: t for t in TOOLS}
-BY_ROUTE = {t["route"]: t for t in TOOLS}
 
 
 def call_tool(name, args, ctx):

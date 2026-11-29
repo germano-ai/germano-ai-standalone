@@ -1,4 +1,4 @@
-"""Crea version.json per https://download.germano.ai/ dagli installer in germano.ai-1.10/releases/.
+"""Crea version.json per https://download.germano.ai/ dagli installer in <release>/releases/.
 
 Per ogni piattaforma: nome del file, dimensione esatta e impronta SHA-256, calcolate DIRETTAMENTE dal file su disco
 in una sola lettura. Le chiavi «windows», «macos», «linux» sono quelle lette dall'updater della suite; le voci
@@ -39,10 +39,11 @@ DOWNLOAD_BASE = "https://download.germano.ai/"
 FILES = {"windows": "windows/germano-{v}.exe", "macos": "macos/germano-{v}.pkg", "linux": "linux/germano-{v}.deb",
          "windows-client": "windows/germano-client-{v}.exe", "macos-client": "macos/germano-client-{v}.pkg",
          "linux-client": "linux/germano-client-{v}.deb"}
-NOTES = ("Germano AI v{v} - Motore di anonimizzazione potenziato con 3 ensemble ONNX locali 100% offline: "
-         "Testo a 3 modelli paralleli (Privacy Filter ONNX Q4 + Italian NER XXL + GLiNER2-PII ONNX con categorie "
-         "personalizzate zero-shot), OCR ensemble (RapidOCR PP-OCRv5 + EasyOCR), Audio ensemble (NVIDIA Parakeet "
-         "TDT 0.6B v3 + Whisper), consumo RAM ridotto e pacchetto piu' leggero")
+NOTES = ("Germano AI v{v} - Tutti i modelli in ONNX Runtime, senza PyTorch: testo a 3 modelli (Privacy Filter Q4 + "
+         "Italian NER XXL + GLiNER2-PII), OCR a due lettori con verifica dei codici (PP-OCRv5 + PP-OCRv6), firme e targhe "
+         "con rilevatori nuovi in unione, audio (Parakeet TDT v3 + Whisper), Sistema 2 con Qwen3.5-0.8B Q6_K e decisioni "
+         "ripetibili. Vault cifrato a riposo, aggiornamenti firmati, manifesti con licenza e impronta di ogni modello, "
+         "firewall aperto solo in modalita' Server")
 SFX_MAGIC = b"GERMANO.SFX.0001"
 SFX_TRAILER = struct.Struct("<16sQQQQ")
 WINDOWS_EXE_MAX = 4 * 1024 ** 3 - 1          # Windows non avvia eseguibili da 4 GB in su

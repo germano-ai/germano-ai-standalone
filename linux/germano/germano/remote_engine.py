@@ -22,10 +22,18 @@ from . import common
 from .engine import NO_CANCEL
 
 API_PATH = "/api/engine/v1"
+# Versione del protocollo (resta 1: i client 1.00 e 1.10 accettano solo «api == 1») e sua revisione. Dalla revisione 2
+# (2.00, SIS-06) il server pubblica in /info le impostazioni che comprende («settings»), la propria politica
+# («policy») e i limiti («limits»): un client rifiuta il server se una impostazione attiva non e' fra quelle comprese,
+# invece di vedersela ignorare in silenzio (un server 1.00 ignorava GLiNER2 e le categorie personalizzate).
 API_VERSION = 1
-# Impostazioni che influiscono sull'analisi del testo: le altre si applicano comunque su questo computer.
-TEXT_SETTINGS = ("enable_model_velvet", "enable_model_italian_ner", "enable_model_gliner2",
-                 "custom_pii_labels", "ai_threshold")
+API_REVISION = 2
+# Impostazioni che influiscono sull'analisi del testo (dal registro unico di common.py): le altre si applicano
+# comunque su questo computer.
+TEXT_SETTINGS = common.ENGINE_TEXT_KEYS
+# Cio' che comprende un server che non pubblica «settings» (1.00; la 1.10 dichiara in piu' «gliner2_pii» in /info)
+LEGACY_TEXT_SETTINGS = ("enable_model_velvet", "enable_model_italian_ner", "ai_threshold")
+LEGACY_110_TEXT_SETTINGS = ("enable_model_gliner2", "custom_pii_labels")
 _MAX_BATCH_TEXTS = 64
 _MAX_BATCH_CHARS = 200_000
 # Prova di funzionamento (turno 26, rilievo del turno 25): all'aggancio e poi ogni 10 minuti il client manda al server
@@ -89,7 +97,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class RemoteEngine:
     is_remote = True
 
-    def __init__(self, base_url, token="", log=common.log, timeout=180):
+    def __init__(self, base_url, token="", log=common.log, timeout=180, send_token=True):
         raw = (base_url or "").strip()
         url_token = None
         try:   # '192.168.1.10' -> http://192.168.1.10:8181; il Base URL '.../g/<token>/v1' porta con se' il token
@@ -97,6 +105,10 @@ class RemoteEngine:
         except ValueError:
             self.base = raw.rstrip("/")
         self.token = token or url_token or ""
+        # 2.00 (SIS-02): il token si invia solo a un server scelto o confermato dall'utente (mai a uno appena
+        # trovato dalla ricerca automatica e non ancora fissato)
+        self.send_token = bool(send_token)
+        self.instance_id = ""
         self.log = log
         self.timeout = timeout
         self.lock = threading.RLock()
@@ -118,7 +130,7 @@ class RemoteEngine:
         """`raw`: corpo binario generico (file audio). `rejected`: codici HTTP con cui il server rifiuta QUEL
         contenuto (es. file non leggibile): diventano RemoteRejected invece di «motore non disponibile»."""
         headers = {"Accept": "application/json"}
-        if self.token:
+        if self.token and self.send_token:
             headers["X-Germano-Auth"] = self.token
         data = None
         if payload is not None:
@@ -177,6 +189,31 @@ class RemoteEngine:
                                     "server: scegline uno con il motore locale.")
         if not info.get("engine_ready"):
             raise EngineUnavailable(f"Il motore del Germano Server {self.base} non e' ancora pronto.")
+        s = settings or {}
+        self.instance_id = str(info.get("instance_id") or "")
+        pin = str(s.get("remote_pin_id") or "")
+        if pin and self.instance_id and self.instance_id != pin:
+            raise EngineUnavailable(
+                f"Il Germano Server {self.base} non e' quello confermato su questo computer (identificativo diverso): "
+                "per sicurezza non viene usato. Se hai cambiato server, sceglilo di nuovo nelle Impostazioni "
+                "(Modalita' e rete).")
+        # Negoziazione delle capacita': ogni impostazione del testo ATTIVA qui deve essere compresa dal server
+        supported = info.get("settings")
+        if not isinstance(supported, list):
+            supported = list(LEGACY_TEXT_SETTINGS) + (list(LEGACY_110_TEXT_SETTINGS) if "gliner2_pii" in info else [])
+        unknown = []
+        for k in TEXT_SETTINGS:
+            if k in supported:
+                continue
+            spec = common.SETTINGS_BY_KEY[k]
+            value = s.get(k, spec.default)
+            if (spec.kind == "bool" and value) or (spec.kind == "labels" and str(value or "").strip()):
+                unknown.append(spec.label or k)
+        if unknown:
+            raise EngineUnavailable(
+                f"Il Germano Server {self.base} (versione {info.get('version') or 'precedente'}) non comprende: "
+                + ", ".join(unknown) + ". Li ignorerebbe in silenzio: aggiorna il server alla stessa versione di "
+                "questo computer oppure disattivali nelle Impostazioni (profilo PD).")
         self.ocr_reader = True if info.get("ocr") else None
         self.info = {
             "mode": "remote", "server": self.base, "server_name": info.get("name"),
@@ -185,6 +222,12 @@ class RemoteEngine:
             "gliner2_pii": bool(info.get("gliner2_pii")),
             "ocr": bool(info.get("ocr")), "ocr_rapidocr": bool(info.get("ocr_rapidocr")),
             "ocr_easyocr": bool(info.get("ocr_easyocr")), "latency_ms": self.latency_ms, "ok": True, "error": "",
+            # 2.00: stato dell'ensemble OCR e dei rilevatori del server (None = server precedente, stato non dichiarato)
+            "ocr_second": info.get("ocr_second"), "ocr_verify": info.get("ocr_verify"),
+            "ocr_ensemble": info.get("ocr_ensemble"), "ocr_ensemble_reason": info.get("ocr_ensemble_reason") or "",
+            "faces": info.get("faces"), "signatures": info.get("signatures"), "plates": info.get("plates"),
+            "api_revision": int(info.get("api_revision") or 1), "server_policy": info.get("policy") or {},
+            "instance_id": self.instance_id,
             # trascrizione audio del server (dalla 0.80): {"available": bool, "model": ...}
             "speech": info.get("speech") if isinstance(info.get("speech"), dict) else {"available": False},
         }
@@ -346,16 +389,30 @@ class RemoteEngine:
         img.save(buf, format="PNG", compress_level=1)   # senza perdita: OCR e riquadri identici al locale
         return buf.getvalue()
 
+    def ocr_status(self, mode="ensemble"):
+        """Stato dell'ensemble OCR dichiarato dal server (i server precedenti alla 2.00 non lo dichiarano)."""
+        if str(mode or "ensemble").lower() != "ensemble" or self.info.get("ocr_ensemble") != "ridotto":
+            return {"complete": True, "reason": ""}
+        return {"complete": False, "reason": (self.info.get("ocr_ensemble_reason") or "un motore non disponibile")
+                + " sul Germano Server"}
+
     def ocr(self, img_rgb, mode="ensemble"):
-        """[(box4punti, testo, confidenza)] come EasyOCR.readtext(detail=1)."""
+        """Righe lette dal server: OcrResult [(riquadro a 4 punti, testo, confidenza)] con `rotation` (2.00: una
+        pagina ruotata viene raddrizzata dal server, che lo dichiara; i server precedenti non lo fanno)."""
         import urllib.parse
+        from .engine import OcrResult
         if self.ocr_reader is None:
-            return []
+            return OcrResult()
         self._check_trusted()
         q = urllib.parse.urlencode({"ocr_mode": str(mode or "ensemble")})
         out = self._call("/ocr?" + q, png=self._png(img_rgb), timeout=900)
-        return [([[float(p[0]), float(p[1])] for p in box], str(text), float(conf))
-                for box, text, conf in out.get("results") or []]
+        res = OcrResult(([[float(p[0]), float(p[1])] for p in box], str(text), float(conf))
+                        for box, text, conf in out.get("results") or [])
+        try:
+            res.rotation = int(out.get("rotation") or 0) % 4
+        except (TypeError, ValueError):
+            res.rotation = 0
+        return res
 
     def _boxes(self, path, img):
         self._check_trusted()
@@ -373,8 +430,14 @@ class RemoteEngine:
 
 
 def find_server(settings, timeout=1.5):
-    """Primo Germano Server della LAN che condivide un motore locale pronto, esclusa questa installazione.
-    Restituisce (url | None, elenco_server_trovati). A parita' di condizioni si preferisce un server con GPU."""
+    """Germano Server della LAN che condivide un motore locale pronto, esclusa questa installazione.
+    Restituisce (url | None, elenco_server_trovati).
+    2.00 (SIS-02). Le risposte al rilevamento non sono autenticate: chiunque sulla rete puo' rispondere. Quindi
+    (1) nessuna preferenza per cio' che il server dichiara di se' (prima vinceva chi diceva «cuda»): l'ordine e'
+    quello stabile di nome e indirizzo; (2) dopo la prima scelta il server e' FISSATO (remote_pin_id e
+    remote_pin_addr in config.json): la ricerca automatica restituisce solo quel server, allo stesso indirizzo.
+    Un server diverso, o lo stesso identificativo da un altro indirizzo, non viene usato finche' l'utente non lo
+    sceglie di nuovo nelle Impostazioni."""
     import ipaddress
     from . import discovery
     found = discovery.discover(timeout=timeout, port=common.discovery_port(settings), broadcasts=discovery.broadcast_addresses(),
@@ -391,8 +454,26 @@ def find_server(settings, timeout=1.5):
         except ValueError:
             continue
         usable.append(s)
-    usable.sort(key=lambda s: 0 if str(s.get("device") or "").startswith("cuda") else 1)
+    pin_id = str(settings.get("remote_pin_id") or "")
+    pin_host = _host_of(settings.get("remote_pin_addr"))
+    if pin_id:
+        usable = [s for s in usable if str(s.get("instance_id") or "") == pin_id
+                  and (not pin_host or str(s.get("ip")) == pin_host)]
+    usable.sort(key=lambda s: (str(s.get("name") or ""), str(s.get("ip") or ""), int(s.get("port") or 0)))
     if not usable:
         return None, found
     s = usable[0]
     return f"http://{s['ip']}:{s['port']}", found
+
+
+def _host_of(url):
+    import urllib.parse
+    try:
+        return urllib.parse.urlsplit(str(url or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
+def pinned(settings, base):
+    """True se `base` e' il server gia' confermato su questo computer (stesso indirizzo del server fissato)."""
+    return bool(settings.get("remote_pin_id")) and _host_of(settings.get("remote_pin_addr")) == _host_of(base) != ""

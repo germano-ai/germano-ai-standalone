@@ -1,4 +1,4 @@
-"""Installer di Germano AI 1.10 per Windows, senza console.
+"""Installer di Germano AI 2.00 per Windows, senza console.
 
 Si distribuisce come UN SOLO FILE, germano-<versione>.exe (germano-client-<versione>.exe per il client): un piccolo
 avviatore che estrae in una cartella temporanea l'interprete Python minimo e questo script, che a sua volta legge
@@ -39,7 +39,7 @@ Aggiornamenti silenziosi (0.70, come Google Chrome), avviati da Germano senza al
   con la sua dimensione), chiude Germano, la mette al posto di quella in uso in pochi secondi e riapre Germano; se
   la copia manca o e' incompleta installa per intero dall'archivio.
 
-Uso:  germano-1.10.exe [opzioni]           (installer in un solo file)
+Uso:  germano-2.00.exe [opzioni]           (installer in un solo file)
       Germano.exe --uninstall [opzioni]    (disinstallazione del programma installato)
 Opzioni: --silent (nessuna finestra)  --update (aggiornamento avviato da Germano: niente conferma, Germano si chiude
          e si riapre da solo)  --stage / --apply-staged (aggiornamento silenzioso in due tempi, vedi sopra)
@@ -172,9 +172,9 @@ def version():
         return str(SETUP["version"])
     try:
         with open(os.path.join(HERE, "VERSION"), encoding="utf-8-sig") as f:
-            return f.read().strip() or "1.10"
+            return f.read().strip() or "2.00"
     except OSError:
-        return "1.10"
+        return "2.00"
 
 
 def icon_file():
@@ -872,27 +872,72 @@ def netsh(arguments):
     return r.returncode, text.strip()
 
 
+NEW_FIREWALL_RULES = ("Germano AI Server (TCP)", "Germano AI Server (UDP)")
+
+
 def set_firewall(app, add):
-    """Accesso dalla rete locale per la modalità Server LAN: regola per programma (solo il Python di QUESTA
-    installazione, che esegue server e motore; solo reti private e di dominio), valida anche se le porte 8181/TCP e
-    8182/UDP vengono cambiate. Servono i permessi di amministratore, chiesti all'avvio dell'installer."""
-    if not is_admin():
-        log("firewall: nessun permesso di amministratore" + (" (collaudo)" if TEST_NO_ELEVATION else "") +
-            ": regola non modificata")
+    """Regole del firewall di Germano (2.00, INT-13 e INT-14). L'installer NON crea piu' regole: nascono quando si
+    attiva la modalità Server, dalla Dashboard, limitate alle porte 8181/TCP e 8182/UDP (germano/netcheck.py).
+    Qui resta solo la RIMOZIONE (disinstallazione, anche delle regole delle versioni precedenti); `add` e' accettato
+    per compatibilita' con chi chiama la funzione ma non crea piu' nulla.
+    Senza permessi di amministratore si eleva il SOLO netsh.exe di Windows, con i comandi passati come argomenti
+    (un'unica richiesta UAC): nessun file dell'utente viene eseguito con privilegi elevati."""
+    names = NEW_FIREWALL_RULES + (FIREWALL_RULE,) + tuple(LEGACY_FIREWALL_RULES)
+    cmds = [f'advfirewall firewall delete rule name="{name}"' for name in names]
+    if add:
+        log("firewall: dalla 2.00 l'installer non crea regole (le crea la Dashboard con la modalita' Server)")
         return False
-    code, out = netsh(f'advfirewall firewall delete rule name="{FIREWALL_RULE}"')
-    log(f"firewall, rimozione della regola precedente: codice {code}")
-    if not add:
-        return code == 0 or "nessuna regola" in out.lower() or "no rules" in out.lower()
-    for old in LEGACY_FIREWALL_RULES:
-        code, _out = netsh(f'advfirewall firewall delete rule name="{old}"')
-        if code == 0:
-            log(f"firewall: tolta la regola di una versione precedente «{old}»")
-    program = os.path.join(app, "runtime", "python.exe")
-    code, out = netsh(f'advfirewall firewall add rule name="{FIREWALL_RULE}" dir=in action=allow program="{program}" '
-                      f'enable=yes profile=private,domain')
-    log(f"firewall, regola «{FIREWALL_RULE}» per {program}: codice {code} {out}")
-    return code == 0
+    if is_admin():
+        last = 0
+        for c in cmds:
+            last, out = netsh(c)
+            log(f"firewall, netsh {c.split(' name=')[0]} «{c.split('name=')[1].split(chr(34))[1]}»: codice {last}")
+        return True
+    if TEST_NO_ELEVATION:
+        log("firewall: nessun permesso di amministratore (collaudo): regole non modificate")
+        return False
+    code = _netsh_elevated(cmds)
+    log(f"firewall, netsh con i permessi di amministratore ({len(cmds)} comandi): codice {code}")
+    return code is not None
+
+
+def _netsh_elevated(commands):
+    """Una richiesta UAC per cmd.exe di Windows con la catena di comandi netsh come argomento (nessuna finestra)."""
+    system32 = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32")
+    chain = " & ".join(f'"{os.path.join(system32, "netsh.exe")}" {c}' for c in commands)
+
+    class SHELLEXECUTEINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND),
+                    ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                    ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
+                    ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+
+    info = SHELLEXECUTEINFO()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x00000040
+    info.lpVerb, info.lpFile = "runas", os.path.join(system32, "cmd.exe")
+    info.lpParameters, info.lpDirectory, info.nShow = f'/d /c "{chain}"', system32, 0
+    if not ctypes.WinDLL("shell32", use_last_error=True).ShellExecuteExW(ctypes.byref(info)):
+        return None
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    try:
+        k32.WaitForSingleObject(wintypes.HANDLE(info.hProcess), 120000)
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(wintypes.HANDLE(info.hProcess), ctypes.byref(code))
+        return int(code.value)
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(info.hProcess))
+
+
+def firewall_rules_present():
+    """True se esiste almeno una regola del firewall di Germano (creata dalla Dashboard con la modalita' Server o da
+    una versione precedente): la disinstallazione la toglie."""
+    for name in NEW_FIREWALL_RULES + (FIREWALL_RULE,):
+        code, out = netsh(f'advfirewall firewall show rule name="{name}"')
+        if code == 0 and name.lower() in out.lower():
+            return True
+    return False
 
 
 def write_user_context():
@@ -973,7 +1018,8 @@ def make_plan(opts, source):
             else None, "app": app, "staging": app + ".nuovo", "old": app + ".vecchio", "tech": tech,
             "data": os.path.normpath(data), "cloud": cloud, "source": source, "files": source.files,
             "total": source.total, "longest": source.longest, "firewall_before": bool(info.get("firewall")),
-            "suite_installed": not SUITE and bool(read_registry(SUITE_REG_KEY)), "no_desktop": no_desktop}
+            "suite_installed": not SUITE and bool(read_registry(SUITE_REG_KEY)), "no_desktop": no_desktop,
+            "addons": dict(opts.get("addons") or {})}
 
 
 def plan_problem(plan):
@@ -1021,6 +1067,7 @@ class InstallJob:
         self.close_first = False
         self.firewall = False
         self.firewall_ok = None
+        self.keep_previous = False      # aggiornamento: versione precedente conservata fino al primo avvio riuscito
         self.files_done = self.bytes_done = 0
         self.changed = False
         self.error = ""
@@ -1144,20 +1191,54 @@ class InstallJob:
             os.remove(os.path.join(p["app"], STAGED_MARKER))   # contrassegno della copia preparata: non serve piu'
         except OSError:
             pass
-        if os.path.isdir(p["old"]) and not remove_tree(p["old"]):
-            schedule_removal(p["old"])
+        # 2.00 (INT-12): in un AGGIORNAMENTO la versione precedente NON viene eliminata subito. Resta in
+        # «<programma>.vecchio» finche' la nuova versione non si e' avviata davvero (il server la elimina al primo avvio
+        # riuscito: updater.confirm_started); se non parte, l'installer la rimette al suo posto (rollback_if_not_started).
+        if os.path.isdir(p["old"]):
+            if self.keep_previous and p.get("previous"):
+                try:
+                    with open(os.path.join(p["tech"], ROLLBACK_FILE), "w", encoding="utf-8") as f:
+                        json.dump({"old_dir": p["old"], "app_dir": p["app"], "from": p["previous"],
+                                   "to": p["version"], "time": time.time()}, f, ensure_ascii=False)
+                    log(f"versione precedente {p['previous']} conservata in {p['old']} fino al primo avvio riuscito")
+                except OSError as e:
+                    log(f"contrassegno di ripristino non scritto ({e}): la versione precedente viene eliminata")
+                    if not remove_tree(p["old"]):
+                        schedule_removal(p["old"])
+            elif not remove_tree(p["old"]):
+                schedule_removal(p["old"])
 
         self.write_record(p["firewall_before"])
         os.makedirs(p["tech"], exist_ok=True)
         self.prepare_data()
         self.create_shortcuts()
         self.register()
-        if self.firewall and (is_admin() or not p["firewall_before"]):
-            self.phase = "firewall"           # accesso dalla rete locale consentito (regola del firewall)
-            self.firewall_ok = set_firewall(p["app"], True)
-            if self.firewall_ok:
-                self.write_record(True)
+        self.apply_addons()
         log("installazione completata")
+
+    def apply_addons(self):
+        sel = self.plan.get("addons") or {}
+        if not sel:
+            return
+        p = self.plan
+        mod_path = os.path.join(p["app"], "germano", "addons_manager.py") if SUITE else os.path.join(p["app"], "addons_manager.py")
+        if not os.path.isfile(mod_path):
+            log(f"addons_manager non trovato in {mod_path}: flag estensioni ignorati")
+            return
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("_germano_addons_setup", mod_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            res = mod.apply_selection(sel, edition=("suite" if SUITE else "client"), program_dir=p["app"],
+                                      tech_dir=p["tech"], http_port=(8181 if SUITE else 8360))
+            log("estensioni/plugin applicati: " + ", ".join(
+                f"{k}={'on' if res['items'][k]['installed'] else 'off'}" for k in mod.ADDON_KEYS
+            ))
+            if res.get("errors"):
+                log("avvisi estensioni/plugin: " + "; ".join(res["errors"]))
+        except Exception as e:
+            log(f"estensioni/plugin non applicati ({type(e).__name__}: {e})")
 
     def write_record(self, firewall):
         p = self.plan
@@ -1227,10 +1308,51 @@ class InstallJob:
         log(f"registrato in Impostazioni > App: {'HKCU' if root == winreg.HKEY_CURRENT_USER else 'HKU'}\\{key}")
 
 
+ROLLBACK_FILE = "aggiornamento_da_confermare.json"
+STARTED_FILE = "avvio_riuscito.json"
+ROLLBACK_WAIT_S = 180
+
+
 def launch(app):
     exe = os.path.join(app, "Germano.exe")
     log(f"avvio di {exe}")
     subprocess.Popen([exe], cwd=app, close_fds=True)
+
+
+def rollback_if_not_started(plan):
+    """Dopo un aggiornamento silenzioso: attende che la nuova versione dichiari di essersi avviata (il server scrive
+    «avvio_riuscito.json» nella cartella tecnica con la propria versione). Se entro ROLLBACK_WAIT_S secondi non
+    succede, chiude cio' che resta, mette da parte la versione nuova («<programma>.non-avviata») e rimette al suo
+    posto quella precedente, poi la riapre. Restituisce True se e' stato fatto il ripristino."""
+    marker = os.path.join(plan["tech"], ROLLBACK_FILE)
+    started = os.path.join(plan["tech"], STARTED_FILE)
+    if not os.path.isfile(marker):
+        return False
+    deadline = time.time() + ROLLBACK_WAIT_S
+    while time.time() < deadline:
+        try:
+            with open(started, encoding="utf-8") as f:
+                if str(json.load(f).get("version")) == str(plan["version"]):
+                    log("la nuova versione si e' avviata: aggiornamento confermato")
+                    return False
+        except (OSError, ValueError):
+            pass
+        time.sleep(2)
+    log(f"la versione {plan['version']} non si e' avviata entro {ROLLBACK_WAIT_S} s: ripristino della precedente")
+    try:
+        close_germano(plan["app"], plan["tech"])
+        failed = plan["app"] + ".non-avviata"
+        if os.path.isdir(failed):
+            remove_tree(failed)
+        rename_retry(plan["app"], failed)
+        rename_retry(plan["old"], plan["app"])
+        os.remove(marker)
+        log(f"ripristinata la versione {plan.get('previous')}; la versione non avviata e' in {failed}")
+        launch(plan["app"])
+        return True
+    except Exception as e:
+        log(f"ripristino non riuscito ({type(e).__name__}: {e}): la versione precedente resta in {plan['old']}")
+        return False
 
 
 def open_germano(app):
@@ -1300,10 +1422,20 @@ class UninstallJob:
             log(f"rimossa la voce di Impostazioni > App {REG_KEY}")
         except OSError:
             pass
-        if self.info.get("firewall"):
+        if self.info.get("firewall") or firewall_rules_present():
             self.phase = "firewall"
             self.firewall_removed = set_firewall(self.app, False)
             self.phase = "remove"
+        try:
+            mod_path = os.path.join(self.app, "germano", "addons_manager.py") if SUITE else os.path.join(self.app, "addons_manager.py")
+            if os.path.isfile(mod_path):
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_germano_addons_uninst", mod_path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                mod.uninstall_all(edition=("suite" if SUITE else "client"), tech_dir=self.tech)
+        except Exception as e:
+            log(f"pulizia estensioni/plugin ignorata: {e}")
         if os.path.normcase(self.tech) != os.path.normcase(self.app) and not remove_tree(self.tech):
             schedule_removal(self.tech)
         for extra in (self.app + ".nuovo", self.app + ".vecchio"):   # aggiornamento preparato o resti di uno precedente
@@ -1598,7 +1730,7 @@ def install_ui(plan, opts):
 
     def new_job():
         job = InstallJob(plan)
-        job.firewall = SUITE          # accesso dalla rete locale sempre consentito (nessuna casella da spuntare)
+        job.firewall = False          # 2.00 (INT-14): nessuna regola del firewall all'installazione
         jobs.append(job)
         return job
 
@@ -1788,14 +1920,19 @@ def install_silent(plan, opts):
         write_result(opts.get("result"), "error", plan, "Germano AI è aperto")
         return 3
     job = InstallJob(plan)
-    job.firewall = SUITE
+    job.firewall = False              # 2.00: le regole del firewall nascono con la modalita' Server, non qui
     job.close_first = bool(opts.get("update"))
     job.use_staged = bool(opts.get("apply_staged"))
+    job.keep_previous = bool(opts.get("update")) and SUITE
     job.run()
     status = {"done": "ok", "cancelled": "cancelled"}.get(job.phase, "error")
     write_result(opts.get("result"), status, plan, job.error or None)
     if status == "ok" and opts.get("update"):
         open_germano(plan["app"])
+        if job.keep_previous and not LAUNCH_FILE and rollback_if_not_started(plan):
+            write_result(opts.get("result"), "rolled_back", plan,
+                         "la nuova versione non si e' avviata: ripristinata la precedente")
+            return 4
     return {"ok": 0, "cancelled": 2}.get(status, 1)
 
 
@@ -1975,6 +2112,25 @@ def run_uninstall(opts):
     return rc
 
 
+def _parse_addon_flags(args):
+    argset = set(args or [])
+    sel = {}
+    if "--uninstall-all-addons" in argset:
+        sel.update({"chrome": False, "word": False, "excel": False, "powerpoint": False})
+    if "--uninstall-office" in argset:
+        sel.update({"word": False, "excel": False, "powerpoint": False})
+    if "--install-all-addons" in argset:
+        sel.update({"chrome": True, "word": True, "excel": True, "powerpoint": True})
+    if "--install-office" in argset:
+        sel.update({"word": True, "excel": True, "powerpoint": True})
+    for k in ("chrome", "word", "excel", "powerpoint"):
+        if f"--install-{k}" in argset:
+            sel[k] = True
+        elif f"--uninstall-{k}" in argset:
+            sel[k] = False
+    return sel
+
+
 def main():
     global SILENT
     args = sys.argv[1:]
@@ -1982,7 +2138,8 @@ def main():
     SILENT = "--silent" in args
     opts = {"no_desktop": "--no-desktop" in args, "remove_data": "--remove-data" in args, "update": "--update" in args,
             "data_dir": _arg_value("--data-dir"), "payload": _arg_value("--payload"), "result": _arg_value("--result"),
-            "stage": "--stage" in args, "apply_staged": "--apply-staged" in args}
+            "stage": "--stage" in args, "apply_staged": "--apply-staged" in args,
+            "addons": _parse_addon_flags(args)}
     if opts["stage"]:
         SILENT = True        # la preparazione in background non mostra mai finestre
         try:                 # priorita' minima: processore, disco e memoria restano prima a Germano e all'utente
@@ -2008,9 +2165,8 @@ def main():
                 os.remove(_arg_value("--user-context"))
             except OSError:
                 pass
-        elif (read_install_info(HERE).get("firewall") and not is_admin() and not TEST_NO_ELEVATION
-              and "--elevated" not in args):
-            return relaunch_uninstall_elevated(args)   # permessi di amministratore chiesti SUBITO, all'avvio
+        # 2.00 (INT-13): la disinstallazione non si riavvia piu' con i permessi di amministratore. Gira come
+        # l'utente; per togliere le regole del firewall eleva il solo netsh.exe (set_firewall).
     kernel32.CreateMutexW(None, False, "Local\\GermanoAI.Setup")
     if ctypes.get_last_error() == 183:   # ERROR_ALREADY_EXISTS
         message(T("L'installazione di Germano AI è già in corso", "Germano AI Setup is already running"),

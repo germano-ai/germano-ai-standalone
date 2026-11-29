@@ -35,7 +35,7 @@ SERVICES = {
                  "anthropic": "https://api.moonshot.ai/anthropic/v1", "keys": ("MOONSHOT_API_KEY", "KIMI_API_KEY"),
                  "models": ("kimi-k3.1-pro", "kimi-k3", "kimi-k2.5", "kimi-k2-thinking", "kimi-k2-turbo-preview")},
     "deepseek": {"name": "DeepSeek", "openai": "https://api.deepseek.com/v1",
-                 "anthropic": "https://api.deepseek.ai/anthropic/v1", "keys": ("DEEPSEEK_API_KEY",),
+                 "anthropic": "https://api.deepseek.com/anthropic/v1", "keys": ("DEEPSEEK_API_KEY",),
                  "models": ("deepseek-reasoner", "deepseek-chat", "deepseek-v4-pro")},
     "qwen": {"name": "Qwen (Alibaba Cloud Model Studio)", "openai": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
              "anthropic": "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1",
@@ -75,6 +75,44 @@ SERVICES = {
     "jan": {"name": "Jan (modelli locali del server)", "openai": "http://127.0.0.1:1337/v1", "local": True,
             "port": 1337},
 }
+# Host approvati per ogni servizio (2.00, rilievo INT-04: l'indirizzo Anthropic di DeepSeek puntava a un dominio
+# diverso da quello documentato e avrebbe ricevuto la chiave API). Ogni indirizzo di SERVICES deve stare su un host
+# di questo elenco, in https (http solo su 127.0.0.1 per i servizi locali): lo controllano unapproved_service_hosts,
+# la suite di prova e il cancello dei costruttori (build/coerenza_sorgenti.py). Per aggiungere un servizio o cambiare
+# un indirizzo vanno toccati DUE punti, e l'host va verificato sulla documentazione ufficiale del fornitore.
+APPROVED_HOSTS = {
+    "openai": ("api.openai.com",), "anthropic": ("api.anthropic.com",), "meta": ("api.meta.ai",),
+    "moonshot": ("api.moonshot.ai",), "deepseek": ("api.deepseek.com",),
+    "qwen": ("dashscope-intl.aliyuncs.com",), "qwen-token": ("token-plan.ap-southeast-1.maas.aliyuncs.com",),
+    "qwen-coding": ("coding-intl.dashscope.aliyuncs.com",), "zai": ("api.z.ai",), "zai-coding": ("api.z.ai",),
+    "mistral": ("api.mistral.ai",), "xai": ("api.x.ai",), "perplexity": ("api.perplexity.ai",),
+    "gemini": ("generativelanguage.googleapis.com",), "openrouter": ("openrouter.ai",), "groq": ("api.groq.com",),
+    "ollama": ("127.0.0.1",), "lmstudio": ("127.0.0.1",), "jan": ("127.0.0.1",),
+}
+
+
+def unapproved_service_hosts(services=None, approved=None):
+    """[(servizio, formato, indirizzo, motivo)] per ogni indirizzo di SERVICES fuori dall'elenco approvato."""
+    import urllib.parse
+    services = SERVICES if services is None else services
+    approved = APPROVED_HOSTS if approved is None else approved
+    bad = []
+    for sid, svc in services.items():
+        for fmt in ("openai", "anthropic"):
+            url = svc.get(fmt)
+            if not url:
+                continue
+            u = urllib.parse.urlsplit(url)
+            host = (u.hostname or "").lower()
+            if host not in approved.get(sid, ()):
+                bad.append((sid, fmt, url, "host non approvato"))
+            elif u.scheme != "https" and not (svc.get("local") and u.scheme == "http" and host == "127.0.0.1"):
+                bad.append((sid, fmt, url, "schema non consentito"))
+            elif u.username or u.password or u.query or u.fragment:
+                bad.append((sid, fmt, url, "indirizzo con credenziali o parametri"))
+    return bad
+
+
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 # nomi dei modelli: anche quelli dei modelli locali (es. «qwen2.5-coder:7b-instruct-q4_K_M», «hf.co/utente/modello»)
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]+-]{0,127}$")

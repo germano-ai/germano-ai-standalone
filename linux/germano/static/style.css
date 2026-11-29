@@ -1,4 +1,4 @@
-/* Germano AI 1.10 - Dashboard (tema scuro, nessuna risorsa esterna). Le variabili di base sono in harness.css. */
+/* Germano AI 2.00 - Dashboard (tema scuro, nessuna risorsa esterna). Le variabili di base sono in harness.css. */
 :root {
     --primary: #38bdf8;
     --primary-hover: #7dd3fc;
@@ -587,3 +587,19 @@ body.settings-locked .option, body.settings-locked .btn-preset { opacity: 0.55; 
 .int-toggle { margin: 6px 0 12px; }
 .int-paths code { font-size: 12px; margin: 0 2px; overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .int-cols { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------------------ Estensioni e plugin (2.00) */
+.addons-welcome { margin: 14px 0 12px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: rgba(11, 15, 25, 0.42); }
+.addons-welcome .mode-detail-title { margin-bottom: 4px; }
+.addons-mini-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.addon-mini-card { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: rgba(15, 23, 42, 0.55); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.addon-mini-card:hover { border-color: var(--primary-border); background: rgba(30, 41, 59, 0.65); }
+.addon-mini-card input { margin-top: 3px; accent-color: var(--primary); }
+.addon-mini-card span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.addon-mini-card small { font-size: 11.5px; color: var(--muted); }
+.addons-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.addon-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: rgba(11, 15, 25, 0.45); }
+.addon-row-body { flex: 1; min-width: 0; }
+.addon-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+.addon-row-head .badge { font-size: 11px; }
+@media (max-width: 720px) { .addons-mini-grid { grid-template-columns: 1fr; } }

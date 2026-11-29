@@ -48,6 +48,8 @@ import urllib.parse
 
 from . import common
 
+from . import update_keys
+
 DOWNLOAD_BASE = "https://download.germano.ai/"   # unica fonte degli aggiornamenti
 INDEX_FILE = "version.json"
 OFFICIAL_HOSTS = ("download.germano.ai",)         # solo l'host esatto di download ufficiale
@@ -285,22 +287,6 @@ def verify_download(release, done, content_length, digest):
     return None
 
 
-def parse_listing(page, base):
-    """Installer con la versione più alta tra i collegamenti della pagina di download (se manca version.json)."""
-    ext = PLATFORM_EXT[platform_key()]
-    best = None
-    for href in re.findall(r"""href\s*=\s*["']?([^"'\s>]+)""", page or "", re.IGNORECASE):
-        name = os.path.basename(urllib.parse.urlparse(urllib.parse.unquote(href)).path)
-        m = INSTALLER_RE.match(name)
-        if m and m.group(2).lower() == ext:
-            key = parse_version(m.group(1))
-            if key and (best is None or key > best[0]):
-                best = (key, m.group(1), urllib.parse.urljoin(base, href), name)
-    if not best:
-        return None
-    return {"version": best[1], "url": best[2], "name": best[3], "size": None, "notes": None}
-
-
 def check_installer(path):
     """Completezza dell'installer Windows scaricato (non è un controllo crittografico): eseguibile Windows con la
     coda dell'installer in un solo file e l'archivio per intero."""
@@ -516,7 +502,9 @@ class Updater:
                 if not (manual or cfg.get("check_updates", True)):
                     continue
                 try:
-                    self.check(manual=manual, auto_download=bool(cfg.get("auto_update", True)) or manual)
+                    # 2.00 (INT-03): l'installazione automatica e' spenta di serie e, anche accesa, vale solo per
+                    # un indice con firma valida (vedi check)
+                    self.check(manual=manual, auto_download=bool(cfg.get("auto_update", False)) or manual)
                 except UpdateError as e:
                     self._set(state="error", error=str(e), progress=None)
                     ulog(f"Aggiornamento non riuscito: {e}")
@@ -539,11 +527,26 @@ class Updater:
             return self.snapshot()
         ready = read_ready()
         if ready:
-            # già scaricato: su Windows si completa la preparazione in background se manca (es. Germano chiuso
-            # mentre si preparava), poi si aspetta il riavvio
-            if platform_key() == "windows" and not staged_ok(ready) and auto_download:
-                self.stage(ready)
-            return self.snapshot()
+            # 2.00 (INT-12): un pacchetto pronto che non si installa non blocca piu' i controlli. Se l'indice offre
+            # una versione piu' recente di quella pronta, il pacchetto vecchio viene scartato e si prosegue.
+            newer = None
+            if int(ready.get("attempts") or 0) >= 1 and (manual or windows_reports_online()):
+                try:
+                    newer = self.find_latest()
+                except UpdateError:
+                    newer = None
+            if newer and is_newer(newer["version"], ready.get("version")):
+                ulog(f"La versione pronta {ready.get('version')} non si e' installata ed e' superata dalla "
+                     f"{newer['version']}: si scarta.")
+                common.remove_quietly(ready.get("installer") or "")
+                common.remove_quietly(READY_FILE)
+                common.remove_quietly(STAGE_FILE)
+            else:
+                # già scaricato: su Windows si completa la preparazione in background se manca (es. Germano chiuso
+                # mentre si preparava), poi si aspetta il riavvio
+                if platform_key() == "windows" and not staged_ok(ready) and auto_download:
+                    self.stage(ready)
+                return self.snapshot()
         online = True if manual else windows_reports_online()
         self._set(online=online)
         if not online:
@@ -561,8 +564,16 @@ class Updater:
         if rejected and rejected["version"] == latest["version"] and not manual:
             self._set(state="error", available=True, error=rejected_message(rejected))
             return self.snapshot()   # stesso installer sbagliato: niente nuovo download automatico (si riprova a mano)
-        self._set(state="available", available=True)
-        ulog(f"Disponibile la versione {latest['version']} (installata {current}): {latest['url']}")
+        signed = bool(latest.get("signed"))
+        self._set(state="available", available=True, signed=signed)
+        ulog(f"Disponibile la versione {latest['version']} (installata {current}): {latest['url']} "
+             f"(indice {'firmato' if signed else 'NON firmato'})")
+        if not signed and not manual:
+            # 2.00 (INT-03): senza una firma valida dell'indice l'aggiornamento viene solo segnalato
+            self._set(error=None, unsigned_notice=True)
+            ulog("Indice degli aggiornamenti senza firma valida: nessun download automatico. L'aggiornamento resta "
+                 "disponibile su richiesta dalla Dashboard.")
+            return self.snapshot()
         if auto_download:
             self.download(latest, manual=manual)
             if platform_key() == "windows":
@@ -613,7 +624,21 @@ class Updater:
                 raise UpdateError(f"Lettura dell'indice degli aggiornamenti interrotta: {type(e).__name__}") from None
         if not release:
             raise UpdateError("Indice degli aggiornamenti (version.json) non valido o incompleto.")
+        release["signed"] = self._index_signed(s, base, body)
         return release
+
+    def _index_signed(self, s, base, index_bytes):
+        """True se version.json.sig e' una firma Ed25519 valida dei byte dell'indice appena letti (update_keys)."""
+        if not update_keys.UPDATE_PUBLIC_KEYS:
+            return False
+        try:
+            with self._get(s, urllib.parse.urljoin(base, update_keys.SIGNATURE_FILE), stream=True, timeout=15) as r:
+                if r.status_code != 200:
+                    return False
+                sig = r.raw.read(update_keys.MAX_SIGNATURE_BYTES + 1, decode_content=True)
+        except Exception:
+            return False
+        return update_keys.verify_index(index_bytes, sig)
 
     # -------------------------------------------------------------- download (in background, bassa priorità)
     def download(self, release, manual=False):
@@ -704,6 +729,7 @@ class Updater:
         _replace_retry(part, path)
         common.remove_quietly(FAILED_FILE)
         common.atomic_write_json(READY_FILE, {"version": version, "installer": path, "downloaded": time.time(),
+                                              "signed": bool(release.get("signed")), "manual": bool(manual),
                                               "attempts": 0, "staged": False, "sha256": digest.hexdigest(),
                                               "verified": "sha256" if expected_sha else ("size" if declared else "structure")})
         common.remove_quietly(RESULT_FILE)   # l'esito di un tentativo precedente non vale per il nuovo download
@@ -808,7 +834,48 @@ def should_auto_install():
     """All'avvio di Germano: si applica da sola solo la versione già preparata in background (Windows), al primo
     tentativo. Altrimenti Germano si apre normalmente e la preparazione riprende in background."""
     ready = read_ready()
-    return platform_key() == "windows" and staged_ok(ready) and int(ready.get("attempts") or 0) == 0
+    # 2.00 (INT-03): si applica da sola solo una versione arrivata da un indice firmato, oppure scaricata su richiesta
+    # esplicita dell'utente dalla Dashboard
+    return (platform_key() == "windows" and staged_ok(ready) and int(ready.get("attempts") or 0) == 0
+            and bool(ready.get("signed") or ready.get("manual")))
+
+
+ROLLBACK_FILE = "aggiornamento_da_confermare.json"     # scritto dall'installer (germano_install.py)
+STARTED_FILE = "avvio_riuscito.json"
+
+
+def confirm_started():
+    """Chiamata dal server quando e' davvero in ascolto (2.00, INT-12): dichiara all'installer che questa versione si
+    e' avviata e, se un aggiornamento aveva conservato la versione precedente («<programma>.vecchio»), la elimina.
+    Restituisce True se c'era un aggiornamento da confermare."""
+    info = common.read_json(os.path.join(common.BASE_DIR, "germano_install.json"), None) or {}
+    tech = info.get("tech_dir") or os.path.dirname(UPDATE_DIR)
+    if os.path.normcase(os.path.abspath(tech)) == os.path.normcase(os.path.abspath(common.BASE_DIR)):
+        # Nessuna cartella tecnica (ne' GERMANO_TECH_DIR ne' germano_install.json): server avviato dai sorgenti o da
+        # una copia senza installazione. Nessun installer attende la conferma e accanto al programma non si scrive
+        # nulla: il file resterebbe nei sorgenti e da li' finirebbe nei pacchetti.
+        return False
+    try:
+        os.makedirs(tech, exist_ok=True)
+        common.atomic_write_json(os.path.join(tech, STARTED_FILE),
+                                 {"version": common.get_version(), "time": time.time(), "pid": os.getpid()})
+    except Exception:
+        return False
+    marker = os.path.join(tech, ROLLBACK_FILE)
+    pending = common.read_json(marker, None)
+    if not isinstance(pending, dict):
+        return False
+    old = str(pending.get("old_dir") or "")
+    app = os.path.normcase(os.path.abspath(common.BASE_DIR))
+    if old and os.path.normcase(os.path.abspath(old)) == app + ".vecchio" and os.path.isdir(old):
+        def remove(path=old):
+            time.sleep(20)                        # prima il programma finisce di avviarsi
+            shutil.rmtree(path, ignore_errors=True)
+            ulog(f"Aggiornamento confermato: eliminata la versione precedente ({os.path.basename(path)}).")
+        threading.Thread(target=remove, daemon=True, name="aggiornamento-confermato").start()
+    common.remove_quietly(marker)
+    ulog(f"Versione {common.get_version()} avviata correttamente dopo l'aggiornamento da {pending.get('from')}.")
+    return True
 
 
 def cleanup_after_install():

@@ -1,6 +1,6 @@
 """Costruisce gli installer Windows IN UN SOLO FILE della release:
-  germano.ai-1.10/releases/windows/germano-1.10.exe          suite completa (runtime, modelli IA, interfaccia)
-  germano.ai-1.10/releases/windows/germano-client-1.10.exe   client leggero
+  germano.ai-2.00/releases/windows/germano-2.00.exe          suite completa (runtime, modelli IA, interfaccia)
+  germano.ai-2.00/releases/windows/germano-client-2.00.exe   client leggero
 partendo da sorgenti/windows/<edizione> (programma), dipendenze/windows/runtime-<edizione> (Python 3.11 con tutte
 le librerie e le DLL di Visual C++ accanto all'interprete: nessun ridistribuibile da installare), modelli/,
 dipendenze/windows/llama-server (llama.cpp per il Sistema 2, installato in runtime/llama) e dipendenze/windows/7zip
@@ -41,11 +41,12 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import build_exe  # noqa: E402
+import cancello_pacchetto  # noqa: E402
 import crea_version_json  # noqa: E402
 
 WINDOWS_EXE_MAX = 4 * 1024 ** 3 - 1          # oltre, Windows rifiuta di avviare l'eseguibile
 
-RELEASE = os.path.abspath(os.path.join(TOOLS, "..", "..", "..", ".."))       # germano.ai-1.10
+RELEASE = os.path.abspath(os.path.join(TOOLS, "..", "..", "..", ".."))       # cartella della release
 SOURCES = os.path.join(RELEASE, "sorgenti", "windows")
 DEPS = os.path.join(RELEASE, "dipendenze", "windows")
 MODELS = os.path.join(RELEASE, "modelli")
@@ -57,7 +58,7 @@ META_PREFIX = "__germano_setup__/"
 # elevate: l'avviatore chiede subito i permessi di amministratore (suite: regola del firewall per la rete locale)
 EDITIONS = {
     "suite": {"folder": "germano", "runtime": "runtime-germano", "models": True, "product": "Germano AI",
-              "file": "germano-{v}.exe", "elevate": True},
+              "file": "germano-{v}.exe", "elevate": False},
     "client": {"folder": "germano-client", "runtime": "runtime-germano-client", "models": False,
                "product": "Germano AI Client", "file": "germano-client-{v}.exe", "elevate": False},
 }
@@ -65,6 +66,7 @@ EDITIONS = {
 EXCLUDE_TOP = {"build", "__pycache__", "state", "cache", "update", "input", "output", "processed", "failed",
                "extracted", "runtime", "models", "germano.exe", "desktop.log", "server_stdout.log", "daemon.log",
                "germano_install.json", "start.bat", "start_server.bat", "installa_germano.exe", "prerequisites"}
+EXCLUDE_TOP |= cancello_pacchetto.coerenza_sorgenti.RUNTIME_FILES    # 2.00: file scritti dal programma in esecuzione
 # Kit: solo cio' che serve a germano_install.py (niente OpenSSL, SQLite, pywin32).
 KIT_SKIP = {"libcrypto-3.dll", "libssl-3.dll", "_ssl.pyd", "_hashlib.pyd", "sqlite3.dll", "_sqlite3.pyd",
             "pythoncom311.dll", "pywintypes311.dll", "python.cat", "license.txt"}
@@ -199,8 +201,9 @@ def write_payload(out_file, base, files, empty_dirs):
     return len(files), len(empty_dirs), total, stored
 
 
-def verify(exe, n_files, required):
-    """Rilettura completa: coda, kit e CRC di ogni file dell'archivio (come fara' l'installer)."""
+def verify(exe, n_files, required, ed):
+    """Rilettura completa: coda, kit e CRC di ogni file dell'archivio (come fara' l'installer). Dalla 2.00 l'elenco
+    dei nomi riletto dall'eseguibile passa dal cancello comune ai tre costruttori (cancello_pacchetto.py)."""
     with open(exe, "rb") as f:
         f.seek(-SFX_TRAILER.size, 2)
         magic, ko, kl, po, pl = SFX_TRAILER.unpack(f.read(SFX_TRAILER.size))
@@ -238,9 +241,13 @@ def verify(exe, n_files, required):
             assert len(names) == n_files, f"{len(names)} file nell'archivio invece di {n_files}"
             missing = set(required) - {i.filename for i in names}
             assert not missing, f"mancano nell'archivio: {sorted(missing)}"
+            # 2.00: programma completo (germano/web/ e moduli nuovi compresi), tutti i file dei manifesti dei modelli,
+            # nessun residuo delle librerie tolte (PyTorch, transformers, EasyOCR, SciPy), nessuna cache di Python
+            gate = cancello_pacchetto.check([i.filename for i in z.infolist()], RELEASE, ed["folder"], "",
+                                            "models/" if ed["models"] else None)
             bad = z.testzip()
             assert bad is None, f"CRC errato: {bad}"
-    return True
+    return gate
 
 
 def build(edition_key):
@@ -250,6 +257,14 @@ def build(edition_key):
     icon = os.path.join(pkg, "static", "favicon.ico") if edition_key == "suite" else os.path.join(pkg, "favicon.ico")
     out = os.path.join(OUT_DIR, ed["file"].format(v=version))
     print(f"== {ed['product']} {version} -> {out}", flush=True)
+    # 2.00 (BLD-01, MOT-18): cancelli prima di impacchettare. Specchi suite <-> client identici; ogni modello con il
+    # proprio manifesto (fonte, licenza, impronta SHA-256 di ogni file) aggiornato.
+    import coerenza_sorgenti
+    coerenza_sorgenti.verify(RELEASE, ed["folder"], "windows")
+    if ed["models"]:
+        import genera_manifesti
+        if genera_manifesti.main([MODELS, "--controlla"]):
+            raise SystemExit("ERRORE: manifesti dei modelli assenti o non aggiornati: esegui build/genera_manifesti.py.")
     t0 = time.time()
     os.makedirs(OUT_DIR, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -277,13 +292,25 @@ def build(edition_key):
         required += ["server.py", "models/privacy-filter/config.json", "models/italian-ner-xxl/config.json",
                      "models/italian-ner-xxl/onnx/model.onnx",
                      "runtime/llama/llama-server.exe", "runtime/llama/llama-server-impl.dll",
-                     "models/qwen3.5-0.8b/germano.json", "models/qwen3.5-0.8b/Qwen3.5-0.8B-Q8_0.gguf",
+                     "models/qwen3.5-0.8b/germano.json",   # il GGUF e ogni altro file dei modelli: dal manifesto (cancello)
                      # audio (0.80): modello vocale, processo separato e librerie
                      "models/whisper-small/model.bin", "models/whisper-small/germano.json",
                      "models/privacy-filter/onnx/model_q4.onnx",
                      "models/gliner2-pii/model.quantized.onnx",
                      "models/rapidocr-ppocrv5/latin_PP-OCRv5_rec_mobile.onnx",
                      "models/parakeet-tdt-0.6b-v3/encoder-model.int8.onnx",
+                     # 2.00: OCR di seconda generazione, firme e targhe in ONNX, manifesti, registro dei modelli
+                     "models/rapidocr-ppocrv6/PP-OCRv6_det_small.onnx", "models/rapidocr-ppocrv6/PP-OCRv6_rec_small.onnx",
+                     "models/rapidocr-ppocrv6/PP-OCRv6_rec_medium.onnx", "models/rapidocr-ppocrv6/germano.json",
+                     "models/signature-detection/conditional-detr-50-signature.onnx",
+                     "models/signature-detection/rf-detr-stamp-signature.onnx", "models/signature-detection/germano.json",
+                     "models/plate-detection/yolo-v9-s-608-license-plates-end2end.onnx",
+                     "models/plate-detection/yolo-v9-t-384-license-plates-end2end.onnx", "models/plate-detection/germano.json",
+                     "models/face-detection/face_detection_yunet_2023mar.onnx", "models/face-detection/germano.json",
+                     "models/privacy-filter/germano.json", "models/italian-ner-xxl/germano.json", "models/gliner2-pii/germano.json",
+                     "models/parakeet-tdt-0.6b-v3/germano.json", "models/rapidocr-ppocrv5/germano.json",
+                     "germano/model_registry.py", "germano/web/security.py", "germano/ed25519.py", "germano/update_keys.py",
+                     "runtime/Lib/site-packages/tokenizers/__init__.py", "runtime/Lib/site-packages/onnxruntime/__init__.py",
                      "germano/speech.py", "germano/speech_worker.py", "germano/formats/audio.py",
                      "runtime/Lib/site-packages/faster_whisper/__init__.py",
                      "runtime/Lib/site-packages/ctranslate2/__init__.py", "runtime/Lib/site-packages/av/__init__.py",
@@ -291,7 +318,10 @@ def build(edition_key):
                      # archivi (0.80): console di 7-Zip
                      "germano/formats/archive.py", "runtime/7zip/7z.exe", "runtime/7zip/7z.dll",
                      "runtime/7zip/License.txt"]
-    verify(part, n_files, required)
+    gate = verify(part, n_files, required, ed)
+    print(f"  cancello 2.00: {gate['programma']} file del programma" +
+          (f" ({gate['germano_web']} di germano/web/), {gate['modelli']} file dei modelli secondo i manifesti"
+           if ed["models"] else "") + "; nessuna libreria tolta, nessuna cache di Python", flush=True)
     size = os.path.getsize(part)
     if size > WINDOWS_EXE_MAX:
         os.remove(part)

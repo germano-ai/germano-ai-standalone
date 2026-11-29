@@ -2,6 +2,12 @@
 
 - Risoluzione originale preservata (v0.50 riesportava a 72 dpi).
 - Orientamento EXIF applicato prima del rilevamento (foto da smartphone).
+- Pagine scansionate di lato o capovolte (2.00, MOT-05): il motore le raddrizza prima dell'OCR e i riquadri delle
+  righe arrivano con i 4 punti nell'ordine di lettura; qui la posizione di un dato dentro la riga si calcola lungo la
+  direzione del testo (non piu' lungo l'asse X), e volti, firme e targhe vengono cercati anche sulla pagina dritta.
+- Fail-closed uniforme (2.00, MOT-02/MOT-03): un rilevatore attivo ma non disponibile ferma il documento con un errore
+  chiaro; un ensemble OCR ridotto a un solo motore viene annotato nel registro del documento (errore con
+  «ensemble_strict», imposto dal profilo PA).
 - Metadati EXIF/GPS/XMP rimossi; TIFF multipagina e GIF animate elaborati frame per frame.
 """
 import io
@@ -30,9 +36,8 @@ def _pool():
         return _POOL[0]
 
 
-def scan_image(ctx, img_rgb, allow_plates=True, allow_ocr=True):
-    """Prima fase: i modelli di visione sull'immagine, senza analisi del testo ne' voci di audit.
-    Restituisce {"faces": [...], "signatures": [...], "plates": [...], "ocr": [...] | None}."""
+def _vision_tasks(ctx, img_rgb, allow_plates):
+    """Volti, firme e targhe attivi nelle impostazioni, da eseguire su un'immagine."""
     s = ctx.settings
     eng = ctx.engine
     tasks = []
@@ -44,6 +49,53 @@ def scan_image(ctx, img_rgb, allow_plates=True, allow_ocr=True):
             tasks.append(("signatures", eng.detect_signatures, Image.fromarray(img_rgb)))
         if allow_plates and s.get("enable_plate_vision", True):
             tasks.append(("plates", eng.detect_plates, Image.fromarray(img_rgb)))
+    return tasks
+
+
+def _run_tasks(tasks, out):
+    """Esegue i modelli (in parallelo se sono piu' di uno) e riempie `out`. Un rilevatore attivo ma non disponibile
+    (engine.ModelUnavailable) diventa un errore del documento: mai un'immagine «elaborata» senza oscuramenti."""
+    from . import ProcessingError
+    from ..engine import ModelUnavailable, interactive_scope, is_interactive
+    try:
+        if not PARALLEL_VISION or len(tasks) < 2:
+            for kind, fn, arg in tasks:
+                out[kind] = fn(arg)
+            return out
+        high = is_interactive()
+
+        def run(fn, arg):
+            with interactive_scope(high):        # la precedenza della richiesta vale anche nei thread della visione
+                return fn(arg)
+        futures = [(kind, _pool().submit(run, fn, arg)) for kind, fn, arg in tasks]
+        first_error = None
+        for kind, fut in futures:                # si aspettano tutti; il primo errore (nell'ordine di prima) risale
+            try:
+                out[kind] = fut.result()
+            except BaseException as e:           # noqa: BLE001
+                if first_error is None:
+                    first_error = e
+        if first_error is not None:
+            raise first_error
+        return out
+    except ModelUnavailable as e:
+        raise ProcessingError(str(e)) from None
+
+
+def _ocr_status(eng, mode):
+    fn = getattr(eng, "ocr_status", None)
+    try:
+        return fn(mode) if fn is not None else {"complete": True, "reason": ""}
+    except Exception:
+        return {"complete": True, "reason": ""}
+
+
+def scan_image(ctx, img_rgb, allow_plates=True, allow_ocr=True):
+    """Prima fase: i modelli di visione sull'immagine, senza analisi del testo ne' voci di audit.
+    Restituisce {"faces": [...], "signatures": [...], "plates": [...], "ocr": [...] | None}."""
+    s = ctx.settings
+    eng = ctx.engine
+    tasks = _vision_tasks(ctx, img_rgb, allow_plates)
     if allow_ocr and s.get("enable_ocr", True):
         if getattr(eng, "ocr_reader", None) is None:
             # Un modello attivo nelle impostazioni non viene mai saltato in silenzio (come Privacy Filter e Italian
@@ -55,28 +107,32 @@ def scan_image(ctx, img_rgb, allow_plates=True, allow_ocr=True):
                 "scansioni non puo' essere controllato. Reinstalla Germano (o aggiorna il Germano Server che esegue "
                 "il motore) oppure disattiva «OCR» nelle Impostazioni (profilo PD) per proseguire senza.")
         ocr_mode = s.get("ocr_mode") or "ensemble"
+        status = _ocr_status(eng, ocr_mode)
+        if not status.get("complete", True):
+            # 2.00 (MOT-03): l'ensemble ridotto a un solo motore non passa piu' in silenzio
+            from . import ProcessingError
+            why = status.get("reason") or "un motore non disponibile"
+            if s.get("ensemble_strict", False):
+                raise ProcessingError(
+                    f"OCR in ensemble richiesto ma non completo ({why}). Con «ensemble_strict» attivo (profilo PA) le "
+                    "immagini non vengono lette da un solo motore: reinstalla Germano (o aggiorna il Germano Server "
+                    "che esegue il motore) oppure scegli un solo motore OCR nelle Impostazioni (profilo PD).")
+            ctx.note(f"OCR: ensemble ridotto ({why}); le immagini e le scansioni sono lette da un solo motore.")
         tasks.append(("ocr", lambda im, m=ocr_mode: _call_ocr(eng, im, m), img_rgb))
-    out = {"faces": [], "signatures": [], "plates": [], "ocr": None}
-    if not PARALLEL_VISION or len(tasks) < 2:
-        for kind, fn, arg in tasks:
-            out[kind] = fn(arg)
-        return out
-    from ..engine import interactive_scope, is_interactive
-    high = is_interactive()
-
-    def run(fn, arg):
-        with interactive_scope(high):            # la precedenza della richiesta vale anche nei thread della visione
-            return fn(arg)
-    futures = [(kind, _pool().submit(run, fn, arg)) for kind, fn, arg in tasks]
-    first_error = None
-    for kind, fut in futures:                    # si aspettano tutti; il primo errore (nell'ordine di prima) risale
-        try:
-            out[kind] = fut.result()
-        except BaseException as e:               # noqa: BLE001
-            if first_error is None:
-                first_error = e
-    if first_error is not None:
-        raise first_error
+    out = _run_tasks(tasks, {"faces": [], "signatures": [], "plates": [], "ocr": None})
+    k = int(getattr(out.get("ocr"), "rotation", 0) or 0)
+    if k:
+        # 2.00 (MOT-05): pagina di lato o capovolta. L'OCR l'ha gia' raddrizzata; volti, firme e targhe si cercano
+        # ANCHE sulla pagina dritta (i rilevatori non sono invarianti alla rotazione) e i riquadri tornano nelle
+        # coordinate dell'immagine originale, in aggiunta a quelli trovati cosi' com'era.
+        import numpy as np
+        from ..engine import unrotate_box
+        h, w = img_rgb.shape[:2]
+        up = np.ascontiguousarray(np.rot90(img_rgb, k))
+        again = _run_tasks(_vision_tasks(ctx, up, allow_plates), {"faces": [], "signatures": [], "plates": []})
+        for kind in ("faces", "signatures", "plates"):
+            out[kind] = list(out[kind] or []) + [unrotate_box(b, k, w, h) for b in again[kind] or []]
+        out["rotation"] = k
     return out
 
 
@@ -158,7 +214,7 @@ def _span_x(text, s, e, x0, x1):
 
 
 def _ocr_segments(results, areas=None):
-    """Righe lette dall'OCR [(riquadro, testo)], solo quelle che cadono nelle aree indicate (se ce ne sono)."""
+    """Righe lette dall'OCR [(riquadro, testo, 4 punti)], solo quelle che cadono nelle aree indicate (se ce ne sono)."""
     segs = []
     for box, text, _conf in results or []:
         if not text or not text.strip():
@@ -168,25 +224,63 @@ def _ocr_segments(results, areas=None):
         bb = (min(xs), min(ys), max(xs), max(ys))
         if areas is not None and not _in_areas(bb, areas):
             continue
-        segs.append((bb, text))
+        quad = [(float(p[0]), float(p[1])) for p in box[:4]] if len(box) >= 4 else None
+        segs.append((bb, text, quad))
     return segs
+
+
+def _span_region(bb, quad, text, s, e):
+    """Rettangolo (x0, y0, x1, y1) che copre text[s:e] dentro una riga letta dall'OCR.
+    I 4 punti del riquadro sono nell'ordine di lettura (in alto a sinistra, in alto a destra, in basso a destra, in
+    basso a sinistra del testo): la posizione del dato si calcola lungo il lato superiore e quello inferiore, quindi
+    vale per le righe orizzontali, inclinate, verticali e capovolte (2.00, MOT-05: prima si ripartiva sempre lungo
+    l'asse X e, su una riga verticale, la fascia copriva una striscia sottile su tutta l'altezza invece del dato).
+    Riga alta e stretta di cui non si conosce il verso (motore di una versione precedente, che non raddrizza): si
+    copre l'intervallo contato da entrambe le estremita'."""
+    x0, y0, x1, y1 = bb
+    n = max(1, len(text))
+    if (e - s) >= n * 0.6 or quad is None:
+        if quad is None and (e - s) < n * 0.6:
+            rx0, rx1 = _span_x(text, s, e, x0, x1)
+            pad = (y1 - y0) * 0.08
+            return rx0, y0 - pad, rx1, y1 + pad
+        pad = min(x1 - x0, y1 - y0) * 0.08
+        horizontal = (x1 - x0) >= (y1 - y0)
+        return (x0, y0 - pad, x1, y1 + pad) if horizontal else (x0 - pad, y0, x1 + pad, y1)
+    (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad
+    along = ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5       # lunghezza del lato lungo cui corre il testo
+    across = ((dx - ax) ** 2 + (dy - ay) ** 2) ** 0.5
+    f0, f1 = _span_x(text, s, e, 0.0, 1.0)                 # frazioni lungo la riga, con il margine di sicurezza
+    spans = [(f0, f1)]
+    if across > 1.5 * along:
+        # riquadro alto e stretto con i punti nell'ordine dell'immagine: il testo corre lungo il lato lungo (a->d),
+        # in un verso che non conosciamo
+        (bx, by), (dx, dy) = (dx, dy), (bx, by)
+        along, across = across, along
+        spans = [(f0, f1), (1.0 - f1, 1.0 - f0)]
+    xs, ys = [], []
+    for g0, g1 in spans:
+        for f in (g0, g1):
+            xs += [ax + (bx - ax) * f, dx + (cx - dx) * f]
+            ys += [ay + (by - ay) * f, dy + (cy - dy) * f]
+    pad = across * 0.08
+    if abs(bx - ax) >= abs(by - ay):                       # testo prevalentemente orizzontale: margine in verticale
+        return max(x0, min(xs)), min(ys) - pad, min(x1, max(xs)), max(ys) + pad
+    return min(xs) - pad, max(y0, min(ys)), max(xs) + pad, min(y1, max(ys))
 
 
 def _regions_per_segment(ctx, segs):
     """Analizza il testo delle righe OCR (una sola chiamata) e restituisce, riga per riga, i riquadri dei dati."""
-    units = [Unit(t, ocr=True) for _, t in segs]
+    units = [Unit(seg[1], ocr=True) for seg in segs]
     res = ctx.analyze(units)
     out = []
-    for ((x0, y0, x1, y1), text), reps in zip(segs, res):
+    for seg, reps in zip(segs, res):
+        bb, text = seg[0], seg[1]
+        quad = seg[2] if len(seg) > 2 else None
         regions = []
-        n = max(1, len(text))
         for s, e, label in reps:
-            if (e - s) >= n * 0.6:
-                rx0, rx1 = x0, x1
-            else:
-                rx0, rx1 = _span_x(text, s, e, x0, x1)   # posizione stimata, con margine di sicurezza
-            pad_y = (y1 - y0) * 0.08
-            regions.append((rx0, y0 - pad_y, rx1, y1 + pad_y, label))
+            rx0, ry0, rx1, ry1 = _span_region(bb, quad, text, s, e)   # posizione stimata, con margine di sicurezza
+            regions.append((rx0, ry0, rx1, ry1, label))
         out.append(regions)
     return out
 

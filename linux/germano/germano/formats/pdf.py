@@ -179,11 +179,38 @@ def _overlaps_image(rect, img_rects):
 _MAX_RENDER_PIXELS = 36_000_000
 
 
-def _page_zoom(page):
+OCR_MAX_ZOOM = 300.0 / 72.0     # pagine scansionate: fino a 300 dpi (un A4 sono 8,7 milioni di pixel)
+
+
+def _scan_zoom(page):
+    """Risoluzione nativa (pixel per punto) della scansione piu' grande incorporata nella pagina, o 0 se non c'e'.
+    Si considerano solo le immagini che coprono almeno un terzo della pagina (la scansione, non un logo)."""
+    best = 0.0
+    try:
+        page_area = max(1.0, abs(page.rect.width * page.rect.height))
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info.get("bbox") or (0, 0, 0, 0)
+            w_pt, h_pt = abs(x1 - x0), abs(y1 - y0)
+            if w_pt < 1 or h_pt < 1 or w_pt * h_pt < page_area / 3.0:
+                continue
+            best = max(best, min(float(info.get("width") or 0) / w_pt, float(info.get("height") or 0) / h_pt))
+    except Exception:
+        return 0.0
+    return best
+
+
+def _page_zoom(page, ocr=False):
+    """Zoom con cui rendere la pagina per la visione. Per le pagine che richiedono l'OCR (2.00, MOT-06) lo zoom e'
+    ADATTIVO: la risoluzione nativa della scansione incorporata, fra 144 dpi (ZOOM, come prima) e 300 dpi. Prima una
+    scansione a 300 dpi veniva sempre resa a 144 dpi: bastava per il corpo del testo, non per note, timbri e codici
+    in corpo 6-8. Il tetto sui pixel totali resta quello di sempre."""
     import math
     area = max(1.0, abs(page.rect.width * page.rect.height))
-    if area * ZOOM * ZOOM <= _MAX_RENDER_PIXELS:
-        return ZOOM
+    zoom = ZOOM
+    if ocr:
+        zoom = min(OCR_MAX_ZOOM, max(ZOOM, _scan_zoom(page)))
+    if area * zoom * zoom <= _MAX_RENDER_PIXELS:
+        return zoom
     return max(0.25, math.sqrt(_MAX_RENDER_PIXELS / area))
 
 
@@ -682,7 +709,7 @@ def _prepare_page(page, fitz, ctx, text, boxes, sizes, repls):
             common.log("Pagina con scansione e testo digitale parziale: OCR attivato anche sull'immagine.")
         elif need_ocr:
             common.log("Pagina scansionata: OCR attivato.")
-        zoom = _page_zoom(page)
+        zoom = _page_zoom(page, ocr=need_ocr)
         st["zoom"] = zoom
         img = _render_rgb(page, fitz, zoom)
         ocr_areas = None

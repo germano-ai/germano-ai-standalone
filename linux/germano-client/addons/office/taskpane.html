@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Germano AI per Office</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css">
+</head>
+<body>
+  <header class="hdr">
+    <div class="brand">
+      <img src="icon32.png" alt="" width="24" height="24">
+      <div>
+        <strong>Germano AI</strong>
+        <div class="status-row">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Connessione…</span>
+        </div>
+      </div>
+    </div>
+    <div class="hdr-actions">
+      <span class="profile-pill" id="profilePill" hidden></span>
+      <button type="button" class="icon-btn" id="btnGear" title="Configura quali dati anonimizzare" aria-label="Configura categorie">⚙️</button>
+    </div>
+  </header>
+
+  <main id="mainView">
+    <div class="ctx-bar">
+      <span id="hostIcon">📄</span>
+      <span id="hostName">Microsoft Office</span>
+    </div>
+
+    <button type="button" class="btn-primary-big" id="btnAnonAll">
+      <span>🛡️</span>
+      <span id="btnAnonAllLabel">Anonimizza tutto</span>
+    </button>
+    <p class="sub-hint" id="subHint">Anonimizza tutti i dati personali nel documento corrente (100% offline su questo PC, preservando formattazione e formule).</p>
+
+    <div class="btn-row">
+      <button type="button" class="btn-sec" id="btnAnonSel">✂️ Solo selezione</button>
+      <button type="button" class="btn-sec" id="btnRestore" disabled>↩️ Ripristina</button>
+    </div>
+
+    <div class="result-box" id="resultBox" hidden>
+      <div class="result-title" id="resultTitle"></div>
+      <div class="result-meta" id="resultMeta"></div>
+    </div>
+
+    <div class="err-box" id="errBox" hidden></div>
+  </main>
+
+  <section id="settingsView" hidden>
+    <div class="sec-head">
+      <strong>⚙️ Dati da anonimizzare</strong>
+      <button type="button" class="btn-mini" id="btnBack">← Indietro</button>
+    </div>
+
+    <div class="lock-banner" id="lockBanner" hidden>
+      🔒 Profilo PA / blocco attivo sul server: tutte le categorie di protezione sono imposte al massimo.
+    </div>
+
+    <div class="preset-row" id="presetRow">
+      <button type="button" class="btn-chip" id="btnCatAll">Tutti</button>
+      <button type="button" class="btn-chip" id="btnCatEssential">Essenziali</button>
+      <button type="button" class="btn-chip" id="btnCatNone">Nessuno</button>
+    </div>
+
+    <div class="cat-list" id="catList"></div>
+
+    <div class="field">
+      <label for="customLabels">Categorie personalizzate (zero-shot, separate da virgola)</label>
+      <input type="text" id="customLabels" placeholder="es. numero pratica, codice cliente, protocollo">
+    </div>
+
+    <label class="toggle-line" id="excelAllSheetsRow" hidden>
+      <input type="checkbox" id="chkAllSheets">
+      <span>In Excel anonimizza tutti i fogli della cartella (non solo il foglio attivo)</span>
+    </label>
+
+    <div class="sec-foot">
+      <span class="save-msg" id="saveMsg"></span>
+      <button type="button" class="btn-primary-sm" id="btnSavePrefs">Salva preferenze</button>
+    </div>
+  </section>
+
+  <script src="taskpane.js"></script>
+</body>
+</html>

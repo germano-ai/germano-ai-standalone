@@ -12,7 +12,9 @@ import threading
 import time
 import unicodedata
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from . import custom_labels as _custom_labels
+
+BASE_DIR =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Cartella dei DATI (configurazione, stato, Vault, cartelle di lavoro, registro). Di norma coincide con la
 # cartella del programma; GERMANO_DATA_DIR permette di avviare una seconda istanza con dati separati usando
 # la stessa installazione (programma, runtime e modelli condivisi), ad esempio per provare Server e Client
@@ -77,104 +79,221 @@ OUTPUTS_FILE = os.path.join(STATE_DIR, "outputs.json")  # documento pronto -> es
 # Prefisso breve: i file temporanei di output non devono allungare troppo i percorsi (limite 260 caratteri)
 TMP_PREFIX = "~gtmp_"
 
-FEATURE_KEYS = [
-    "enable_model_velvet", "enable_model_italian_ner", "enable_model_gliner2", "enable_ocr",
-    "enable_faces", "enable_signatures", "enable_plate_vision", "enable_regex",
-    "censor_person", "censor_profession", "censor_address", "censor_cadastre",
-    "censor_email", "censor_phone", "censor_account", "censor_financial",
-    "censor_url", "censor_date", "censor_secret", "censor_cf_iva",
-    "censor_org", "censor_plates_docs", "censor_medical", "censor_medicine",
-    "censor_legal", "censor_civil_status", "censor_custom",
-]
+# ----------------------------------------------------------------------------------------
+# Registro unico delle impostazioni (2.00)
+# ----------------------------------------------------------------------------------------
+# Fino alla 1.10 l'elenco delle «impostazioni che contano» esisteva in sei posti aggiornati a mano (valori predefiniti,
+# tipi, opzioni dei client, impostazioni del motore condiviso, impronta della cache di Proxy e Harness, profilo PA):
+# la 1.10 ne ha dimenticato uno e la cache ha ignorato le categorie personalizzate (rilievo SIS-01).
+# Ora ogni impostazione e' UNA riga di SETTINGS e tutto il resto ne deriva:
+#   kind            tipo: bool | enum | float | int | url | host | str | token | labels
+#   default         valore predefinito (DEFAULT_SETTINGS)
+#   choices/lo/hi/max_len   limiti per la validazione (_validate_value)
+#   affects_output  cambia il risultato del motore: entra nell'impronta delle cache (settings_signature).
+#                   PREDEFINITO True: un'impostazione nuova entra nell'impronta finche' non la si dichiara ininfluente
+#                   (impronta «per esclusione»: dimenticarsene costa solo qualche risultato ricalcolato, mai un dato
+#                   uscito con le impostazioni vecchie)
+#   client          opzione che un client della rete puo' scegliere per le proprie richieste (CLIENT_OPTION_KEYS)
+#   engine_text     impostazione del testo inviata al motore condiviso di un Germano Server (ENGINE_TEXT_KEYS)
+#   server_limit    nel motore condiviso il server applica il valore PIU' PRUDENTE fra il proprio e quello del client
+#   pa              valore imposto dal profilo PA (PA_ENFORCED); None = PA non lo impone
+#   restart         serve il riavvio (del motore o del programma) perche' abbia effetto
+#   unlocked        modificabile anche con lock_settings (preferenze dell'interfaccia)
+#   group, label    per le interfacce (settings_schema)
+class Setting:
+    __slots__ = ("key", "kind", "default", "choices", "lo", "hi", "max_len", "affects_output", "client",
+                 "engine_text", "server_limit", "pa", "restart", "unlocked", "group", "label")
 
-DEFAULT_SETTINGS = {
-    "target_api_url": "https://api.openai.com/v1/chat/completions",
-    "target_anthropic_url": "https://api.anthropic.com/v1",
-    "ui_mode": "simple",
-    "compliance_mode": "PA",
-    "lock_settings": False,
-    "enable_deanonymize": True,
-    "ai_threshold": 0.0,
-    "hardware_mode": "gpu_fallback",
-    "precision": "auto",
-    "file_timeout_minutes": 60,
-    "anonymize_filenames": False,
-    "save_proxy_logs": True,
-    "check_updates": True,   # solo quando Windows segnala una connessione a Internet (germano/updater.py)
-    "auto_update": True,     # scarica gli aggiornamenti e li installa al successivo avvio
-    "port": 8181,
-    # --- Server LAN (v0.52) ---
-    "bind_host": "127.0.0.1",   # parte Server: IP di rete su cui ascoltare (127.0.0.1 o 0.0.0.0 = tutte le schede)
-    "discovery_enabled": True,  # risponde ai ping UDP di rilevamento quando il server e' in ascolto sulla LAN
-    "discovery_port": 8182,     # porta UDP del rilevamento automatico
-    "lan_token": "",            # non piu' usato dalla 0.60 (sostituito dalla gestione utenti): conservato per compatibilita'
-    "server_name": "",          # nome mostrato ai client nel rilevamento (vuoto = nome del computer)
-    "share_ai_tools": False,    # i client possono usare le CLI di AI di questo computer (con le sue credenziali)
-    # --- Remote Control e gestione utenti (v0.60) ---
-    # False (predefinito): dalla rete locale si accede senza credenziali. True: servono utente e password (elenco
-    # «users» in config.json, password solo come impronta PBKDF2-SHA256; si gestiscono dalla Dashboard del server).
-    "auth_enabled": False,
-    # --- Modalita' operativa (v0.52) ---
-    "operating_mode": "standalone",  # standalone | server | client | server+client
-    "first_run_done": False,         # False: alla prima apertura la Dashboard chiede la modalita' operativa
-    "remote_server": "",             # Client: indirizzo del Germano Server (vuoto = ricerca automatica in rete)
-    "remote_token": "",              # Client: sessione (o token) per il Germano Server remoto
-    "remote_user": "",               # Client: utente con cui si e' acceduto al server remoto (gestione utenti attiva)
-    "client_fallback_local": True,   # Client: se nessun server risponde si usa il motore di questo computer
-    "instance_id": "",               # identificativo di questa installazione (per non rilevare se stessa)
-    "instance_host": "",             # computer su cui e' stato generato instance_id
-    "enable_tooltips": True,         # suggerimenti al passaggio del mouse nella Dashboard
-    # --- Prestazioni (v0.60): 0 = automatico (processori disponibili, uno lasciato libero da 3 in su, massimo 16) ---
-    "cpu_threads": 0,
-    # --- Sistema 2 (turno 23): i casi dubbi del Sistema 1 si decidono nel contesto con un modello linguistico locale
-    # (Qwen3.5 con llama.cpp, solo 127.0.0.1). Spento: tutti i dubbi restano oscurati, come prima.
-    "enable_system2": True,
-    # --- Audio (v1.10): trascrizione offline (Ensemble Parakeet TDT v3 + Whisper, solo Parakeet o solo Whisper). ---
-    "speech_language": "auto",
-    "speech_engine": "ensemble",     # ensemble | parakeet | whisper
-    "speech_max_minutes": 240,       # durata massima di una registrazione (oltre, il file finisce tra i non riusciti)
-    # --- OCR & Categorie personalizzate zero-shot (v1.10) ---
-    "ocr_mode": "ensemble",          # ensemble | rapidocr | easyocr
-    "custom_pii_labels": "",         # categorie aggiuntive zero-shot per GLiNER2-PII (separate da virgola)
-    # --- Integrazioni MCP e UTCP (0.95): flussi di lavoro in ingresso e in uscita (germano/integrations.py) ---
-    "integration_token": "",                # token per MCP e API v1 dalla rete locale (creato alla prima necessita')
-    "integrations_autostart_engine": True,  # una richiesta MCP/UTCP avvia il motore se e' fermo (e ne attende il caricamento)
-}
-for _k in FEATURE_KEYS:
-    DEFAULT_SETTINGS[_k] = True
+    def __init__(self, key, kind, default, choices=None, lo=None, hi=None, max_len=None, affects_output=True,
+                 client=False, engine_text=False, server_limit=None, pa=None, restart=False, unlocked=False,
+                 group="generale", label=""):
+        self.key, self.kind, self.default = key, kind, default
+        self.choices, self.lo, self.hi, self.max_len = choices, lo, hi, max_len
+        self.affects_output, self.client, self.engine_text = affects_output, client, engine_text
+        self.server_limit, self.pa, self.restart, self.unlocked = server_limit, pa, restart, unlocked
+        self.group, self.label = group, label
 
-_BOOL_KEYS = set(FEATURE_KEYS) | {
-    "enable_deanonymize", "lock_settings", "anonymize_filenames", "save_proxy_logs", "check_updates",
-    "auto_update", "discovery_enabled", "first_run_done", "client_fallback_local", "enable_tooltips",
-    "share_ai_tools", "auth_enabled", "enable_system2", "integrations_autostart_engine",
-}
+    def describe(self):
+        d = {"key": self.key, "type": self.kind, "default": self.default, "affects_output": self.affects_output,
+             "client_override": self.client, "enforced_by_pa": self.pa is not None, "requires_restart": self.restart,
+             "group": self.group, "label": self.label}
+        if self.pa is not None:
+            d["pa_value"] = self.pa
+        if self.choices:
+            d["choices"] = list(self.choices)
+        if self.lo is not None:
+            d["min"], d["max"] = self.lo, self.hi
+        if self.max_len:
+            d["max_length"] = self.max_len
+        return d
+
+
 OPERATING_MODES = ("standalone", "server", "client", "server+client")
 # Lingue del parlato selezionabili (codici di Whisper); «auto» = riconoscimento automatico
 SPEECH_LANGUAGES = ("auto", "it", "en", "fr", "de", "es", "pt", "nl", "ro", "pl", "sq", "uk", "ru", "ar", "zh")
-OCR_MODES = ("ensemble", "rapidocr", "easyocr")
+# OCR (2.00): ensemble di due motori ONNX. «easyocr» resta accettato in config.json per compatibilita' con la 1.10 e
+# vale come «secondario» (il secondo motore dell'ensemble, che nella 2.00 non e' piu' EasyOCR).
+OCR_MODES = ("ensemble", "rapidocr", "secondario")
+_ENUM_ALIASES = {"ocr_mode": {"easyocr": "secondario"}}
 SPEECH_ENGINES = ("ensemble", "parakeet", "whisper")
-_ENUM_KEYS = {
-    "ui_mode": ("simple", "advanced"),
-    "compliance_mode": ("PA", "PD"),
-    "hardware_mode": ("gpu_fallback", "cpu", "gpu"),
-    "precision": ("auto", "fp32", "bf16"),
-    "operating_mode": OPERATING_MODES,
-    "speech_language": SPEECH_LANGUAGES,
-    "ocr_mode": OCR_MODES,
-    "speech_engine": SPEECH_ENGINES,
-}
-_FLOAT_KEYS = {"ai_threshold": (0.0, 0.95)}
-_INT_KEYS = {"file_timeout_minutes": (5, 1440), "port": (1024, 65535), "discovery_port": (1024, 65535),
-             "cpu_threads": (0, 256), "speech_max_minutes": (1, 1440)}
-_URL_KEYS = ("target_api_url", "target_anthropic_url", "remote_server")
-_HOST_KEYS = {"bind_host"}                       # 0.0.0.0, loopback o un IP letterale
-# stringhe libere (lunghezza massima)
-_STR_KEYS = {"lan_token": 128, "remote_token": 128, "server_name": 48, "instance_id": 64, "instance_host": 128,
-             "remote_user": 64, "integration_token": 128, "custom_pii_labels": 500}
-_TOKEN_KEYS = {"lan_token", "remote_token", "instance_id", "integration_token"}   # solo caratteri sicuri in URL e intestazioni
+LOCAL_SESSION_MODES = ("off", "on")
+
+_FEATURES = (
+    # (chiave, etichetta, client, engine_text)
+    ("enable_model_velvet", "Privacy Filter 1.5B", True, True),
+    ("enable_model_italian_ner", "Italian NER XXL", True, True),
+    ("enable_model_gliner2", "GLiNER2-PII", False, True),
+    ("enable_ocr", "OCR delle immagini e delle scansioni", False, False),
+    ("enable_faces", "Volti", False, False),
+    ("enable_signatures", "Firme", False, False),
+    ("enable_plate_vision", "Targhe nelle immagini", False, False),
+    ("enable_regex", "Regole validate (codice fiscale, IBAN, carte...)", True, False),
+    ("censor_person", "Persone", True, False), ("censor_profession", "Professioni", True, False),
+    ("censor_address", "Indirizzi", True, False), ("censor_cadastre", "Dati catastali", True, False),
+    ("censor_email", "Email", True, False), ("censor_phone", "Telefoni", True, False),
+    ("censor_account", "Conti e carte", True, False), ("censor_financial", "Dati finanziari", True, False),
+    ("censor_url", "URL e indirizzi IP", True, False), ("censor_date", "Date", True, False),
+    ("censor_secret", "Password e chiavi", True, False), ("censor_cf_iva", "Codice fiscale e partita IVA", True, False),
+    ("censor_org", "Aziende ed enti", True, False), ("censor_plates_docs", "Targhe e documenti", True, False),
+    ("censor_medical", "Dati sanitari", True, False), ("censor_medicine", "Farmaci", True, False),
+    ("censor_legal", "Dati giudiziari", True, False), ("censor_civil_status", "Stato civile", True, False),
+    ("censor_custom", "Categorie personalizzate", True, False),
+)
+FEATURE_KEYS = [f[0] for f in _FEATURES]
+
+SETTINGS = (
+    Setting("target_api_url", "url", "https://api.openai.com/v1/chat/completions", affects_output=False, group="proxy"),
+    Setting("target_anthropic_url", "url", "https://api.anthropic.com/v1", affects_output=False, group="proxy"),
+    Setting("ui_mode", "enum", "simple", choices=("simple", "advanced"), affects_output=False, unlocked=True, group="interfaccia"),
+    Setting("compliance_mode", "enum", "PA", choices=("PA", "PD"), group="profilo", label="Profilo di conformita'"),
+    Setting("lock_settings", "bool", False, affects_output=False, group="profilo"),
+    Setting("enable_deanonymize", "bool", True, group="motore", label="Etichette numerate ripristinabili"),
+    Setting("ai_threshold", "float", 0.0, lo=0.0, hi=0.95, client=True, engine_text=True, pa=0.0, group="motore",
+            label="Soglia dei modelli"),
+    Setting("hardware_mode", "enum", "gpu_fallback", choices=("gpu_fallback", "cpu", "gpu"), affects_output=False,
+            restart=True, group="prestazioni"),
+    # «precision» riguardava il ripiego PyTorch del Privacy Filter (FP32/BF16), tolto nella 2.00: la chiave resta
+    # accettata perche' i config.json esistenti la contengono, ma non ha piu' alcun effetto.
+    Setting("precision", "enum", "auto", choices=("auto", "fp32", "bf16"), affects_output=False, group="prestazioni"),
+    Setting("file_timeout_minutes", "int", 60, lo=5, hi=1440, affects_output=False, group="motore"),
+    Setting("anonymize_filenames", "bool", False, group="motore"),
+    # Registro delle sessioni (extracted/proxy_sessions: etichetta -> valore originale di ogni richiesta). 2.00
+    # (SIS-07): spento di serie, con scadenza in giorni; cancellato insieme al Vault.
+    Setting("save_proxy_logs", "bool", False, affects_output=False, group="registri", label="Registro delle sessioni"),
+    Setting("proxy_log_days", "int", 30, lo=1, hi=3650, affects_output=False, group="registri",
+            label="Giorni di conservazione del registro delle sessioni"),
+    Setting("check_updates", "bool", True, affects_output=False, group="aggiornamenti"),
+    # 2.00 (INT-03): l'installazione automatica e' spenta di serie; un aggiornamento viene comunque accettato solo se
+    # l'indice version.json porta una firma Ed25519 valida per la chiave pubblica inclusa nel programma.
+    Setting("auto_update", "bool", False, affects_output=False, group="aggiornamenti"),
+    Setting("port", "int", 8181, lo=1024, hi=65535, affects_output=False, restart=True, group="rete"),
+    # --- Server LAN (v0.52) ---
+    Setting("bind_host", "host", "127.0.0.1", affects_output=False, restart=True, group="rete"),
+    Setting("discovery_enabled", "bool", True, affects_output=False, group="rete"),
+    Setting("discovery_port", "int", 8182, lo=1024, hi=65535, affects_output=False, restart=True, group="rete"),
+    Setting("server_name", "str", "", max_len=48, affects_output=False, group="rete"),
+    Setting("share_ai_tools", "bool", False, affects_output=False, group="rete"),
+    # --- Remote Control e gestione utenti (v0.60) ---
+    # False (predefinito): dalla rete locale si accede senza credenziali. True: servono utente e password (elenco
+    # «users» in config.json, password solo come impronta PBKDF2-SHA256; si gestiscono dalla Dashboard del server).
+    Setting("auth_enabled", "bool", False, affects_output=False, group="rete"),
+    # --- Fiducia (2.00) ---
+    # Segreto di sessione locale (SIS-03): «on» = anche chi arriva da 127.0.0.1 deve presentare il segreto dell'avvio
+    # (cookie consegnato dal launcher alla finestra, intestazione per lo stdio MCP) oppure le credenziali valide dalla
+    # rete; consigliato sui computer con piu' utenti (Windows Server, Desktop remoto). «off»: come nelle versioni
+    # precedenti (tutti gli strumenti locali funzionano senza configurazione).
+    Setting("local_session", "enum", "off", choices=LOCAL_SESSION_MODES, affects_output=False, restart=True, group="fiducia"),
+    # Tetto alle connessioni contemporanee servite dai due listener (SIS-09); 0 = automatico (96).
+    Setting("max_connections", "int", 0, lo=0, hi=4096, affects_output=False, restart=True, group="rete"),
+    # --- Modalita' operativa (v0.52) ---
+    Setting("operating_mode", "enum", "standalone", choices=OPERATING_MODES, restart=True, group="rete"),
+    Setting("first_run_done", "bool", False, affects_output=False, unlocked=True, group="interfaccia"),
+    Setting("remote_server", "url", "", group="rete"),
+    Setting("remote_token", "token", "", max_len=128, affects_output=False, group="rete"),
+    Setting("remote_user", "str", "", max_len=64, affects_output=False, group="rete"),
+    # Server confermato dall'utente (2.00, SIS-02): identificativo dell'installazione e indirizzo fissati alla prima
+    # scelta. Un server diverso (altro identificativo allo stesso indirizzo, o un altro indirizzo trovato dalla
+    # ricerca automatica) non viene usato e non riceve il token finche' l'utente non lo conferma.
+    Setting("remote_pin_id", "token", "", max_len=64, affects_output=False, group="rete"),
+    Setting("remote_pin_addr", "str", "", max_len=200, affects_output=False, group="rete"),
+    Setting("client_fallback_local", "bool", True, group="rete"),
+    Setting("instance_id", "token", "", max_len=64, affects_output=False, group="rete"),
+    Setting("instance_host", "str", "", max_len=128, affects_output=False, group="rete"),
+    Setting("enable_tooltips", "bool", True, affects_output=False, unlocked=True, group="interfaccia"),
+    # --- Prestazioni (v0.60): 0 = automatico (processori disponibili, uno lasciato libero da 3 in su, massimo 16) ---
+    Setting("cpu_threads", "int", 0, lo=0, hi=256, affects_output=False, restart=True, group="prestazioni"),
+    # --- Sistema 2: i casi dubbi del Sistema 1 si decidono nel contesto con un modello linguistico locale (llama.cpp,
+    # solo 127.0.0.1). Spento: tutti i dubbi restano oscurati. Il profilo PA non lo impone in nessuno dei due versi:
+    # acceso lavora con la soglia PA (piu' severa), spento e' la scelta piu' prudente.
+    Setting("enable_system2", "bool", True, group="motore", label="Sistema 2"),
+    # --- Audio: trascrizione offline (Ensemble Parakeet TDT v3 + Whisper, solo Parakeet o solo Whisper). ---
+    Setting("speech_language", "enum", "auto", choices=SPEECH_LANGUAGES, group="audio"),
+    Setting("speech_engine", "enum", "ensemble", choices=SPEECH_ENGINES, pa="ensemble", group="audio"),
+    Setting("speech_max_minutes", "int", 240, lo=1, hi=1440, server_limit="min", group="audio"),
+    # --- OCR e categorie personalizzate zero-shot ---
+    Setting("ocr_mode", "enum", "ensemble", choices=OCR_MODES, pa="ensemble", group="ocr"),
+    # 2.00 (MOT-03, MOT-04, SIS-05): un ensemble (OCR o audio) ridotto a un solo motore e' un ERRORE del documento
+    # invece di un avviso. Imposto dal profilo PA; in PD e' una scelta.
+    Setting("ensemble_strict", "bool", False, pa=True, group="motore", label="Ensemble completi obbligatori"),
+    Setting("custom_pii_labels", "labels", "", max_len=_custom_labels.MAX_FIELD_CHARS, engine_text=True,
+            server_limit="labels", group="motore", label="Categorie personalizzate"),
+    # --- Integrazioni MCP e UTCP (0.95): flussi di lavoro in ingresso e in uscita (germano/integrations.py) ---
+    Setting("integration_token", "token", "", max_len=128, affects_output=False, group="integrazioni"),
+    Setting("integrations_autostart_engine", "bool", True, affects_output=False, group="integrazioni"),
+    # 2.00 (INT-02): ripristino dall'intero Vault per MCP e API v1 di questo computer. Spento di serie: serve
+    # l'ambito della propria anonimizzazione (restore_scope) o una mappa esplicita, come dalla rete.
+    Setting("mcp_restore_unscoped", "bool", False, affects_output=False, group="integrazioni"),
+) + tuple(Setting(k, "bool", True, client=c, engine_text=e, pa=True, group="filtri", label=lab)
+          for k, lab, c, e in _FEATURES)
+
+SETTINGS_BY_KEY = {s.key: s for s in SETTINGS}
+DEFAULT_SETTINGS = {s.key: s.default for s in SETTINGS}
+# Chiavi delle versioni precedenti senza piu' alcun uso: tolte da config.json al primo salvataggio.
+# «lan_token» non e' usato dalla 0.60 (sostituito dalla gestione utenti).
+OBSOLETE_KEYS = frozenset({"lan_token"})
+
+_BOOL_KEYS = {s.key for s in SETTINGS if s.kind == "bool"}
+_ENUM_KEYS = {s.key: s.choices for s in SETTINGS if s.kind == "enum"}
+_FLOAT_KEYS = {s.key: (s.lo, s.hi) for s in SETTINGS if s.kind == "float"}
+_INT_KEYS = {s.key: (s.lo, s.hi) for s in SETTINGS if s.kind == "int"}
+_URL_KEYS = tuple(s.key for s in SETTINGS if s.kind == "url")
+_HOST_KEYS = {s.key for s in SETTINGS if s.kind == "host"}
+_STR_KEYS = {s.key: s.max_len for s in SETTINGS if s.kind in ("str", "token", "labels")}
+_TOKEN_KEYS = {s.key for s in SETTINGS if s.kind == "token"}   # solo caratteri sicuri in URL e intestazioni
 # Chiavi modificabili anche quando l'amministratore ha bloccato le impostazioni (preferenze dell'interfaccia).
 # La modalita' operativa NO: decide se il computer si espone alla rete.
-_UNLOCKED_KEYS = {"ui_mode", "first_run_done", "enable_tooltips"}
+_UNLOCKED_KEYS = {s.key for s in SETTINGS if s.unlocked}
+PA_ENFORCED = {s.key: s.pa for s in SETTINGS if s.pa is not None}
+SIGNATURE_KEYS = tuple(sorted(s.key for s in SETTINGS if s.affects_output))
+ENGINE_TEXT_KEYS = tuple(s.key for s in SETTINGS if s.engine_text)
+
+
+def settings_schema():
+    """Descrizione di tutte le impostazioni per le interfacce (GET /api/settings/schema)."""
+    return [s.describe() for s in SETTINGS]
+
+
+def settings_signature(cfg, options=None):
+    """Impronta delle impostazioni che cambiano il risultato del motore, per le cache dei testi e degli allegati gia'
+    protetti (Proxy, Harness). Costruita PER ESCLUSIONE: tutte le impostazioni del registro tranne quelle dichiarate
+    ininfluenti (affects_output=False), piu' la versione del programma."""
+    import hashlib
+    base = {k: cfg.get(k, DEFAULT_SETTINGS[k]) for k in SIGNATURE_KEYS}
+    blob = json.dumps([get_version(), base, options or None], sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8", "replace")).hexdigest()[:24]
+
+
+def apply_profile(cfg):
+    """Profilo PA: impone TUTTI i valori dichiarati nel registro (modelli e categorie accesi, soglia 0, ensemble OCR
+    e audio completi e obbligatori). E' l'unico punto in cui si decide che cosa garantisce PA (SIS-05)."""
+    if cfg.get("compliance_mode") == "PA":
+        cfg.update(PA_ENFORCED)
+    return cfg
+
+
+def pa_violations(cfg):
+    """Impostazioni che, cosi' come sono, non rispettano il profilo PA (per passare da solo a PD al salvataggio)."""
+    return [k for k, v in PA_ENFORCED.items() if cfg.get(k, DEFAULT_SETTINGS[k]) != v]
 
 
 def mode_flags(mode):
@@ -271,7 +390,7 @@ def get_version():
                 return v
     except Exception:
         pass
-    return "1.10"
+    return "2.00"
 
 
 def ensure_dirs():
@@ -588,6 +707,8 @@ def _validate_value(key, value, current):
     if key in _BOOL_KEYS:
         return _to_bool(value, current)
     if key in _ENUM_KEYS:
+        if isinstance(value, str):
+            value = _ENUM_ALIASES.get(key, {}).get(value, value)   # nomi delle versioni precedenti
         return value if value in _ENUM_KEYS[key] else current
     if key in _FLOAT_KEYS:
         lo, hi = _FLOAT_KEYS[key]
@@ -647,6 +768,13 @@ def _validate_value(key, value, current):
                 pass
         return current
     if key in _STR_KEYS:
+        if SETTINGS_BY_KEY[key].kind == "labels":
+            # Categorie personalizzate: elenco gia' normalizzato con le regole di custom_labels (stesse del motore).
+            # Prima si separa (anche sugli «a capo» inviati dalle API), poi si puliscono le singole etichette: nessun
+            # taglio a meta' di un'etichetta. Le etichette scartate si leggono con custom_labels.validate.
+            if isinstance(value, (str, list, tuple)):
+                return _custom_labels.normalize(value[: _STR_KEYS[key] * 4] if isinstance(value, str) else value)
+            return current
         if isinstance(value, str):
             s = value.strip()[: _STR_KEYS[key]]
             if key in _TOKEN_KEYS:
@@ -664,13 +792,9 @@ def normalize_settings(raw):
         for k, v in raw.items():
             if k in DEFAULT_SETTINGS:
                 cfg[k] = _validate_value(k, v, DEFAULT_SETTINGS[k])
-            else:
+            elif k not in OBSOLETE_KEYS:
                 cfg[k] = v  # chiavi sconosciute: preservate ma ignorate
-    if cfg.get("compliance_mode") == "PA":
-        cfg["ai_threshold"] = 0.0
-        for k in FEATURE_KEYS:
-            cfg[k] = True
-    return cfg
+    return apply_profile(cfg)
 
 
 _last_good_cfg = None
@@ -739,6 +863,10 @@ def save_config(updates, admin=False):
         if not isinstance(updates, dict):
             return cfg, None
         locked = bool(cfg.get("lock_settings")) and not admin
+        # Passaggio esplicito a PA in questo salvataggio: vince sugli altri valori della stessa richiesta (una pagina
+        # che invia l'istantanea completa non deve far tornare subito a PD il profilo appena scelto).
+        to_pa = (not locked and cfg.get("compliance_mode") != "PA"
+                 and _validate_value("compliance_mode", updates.get("compliance_mode"), None) == "PA")
         rejected = []
         for k, v in updates.items():
             if k not in DEFAULT_SETTINGS:
@@ -750,9 +878,10 @@ def save_config(updates, admin=False):
                     rejected.append(k)
                 continue
             cfg[k] = _validate_value(k, v, cfg[k])
-        if not locked:
-            # Se l'utente disattiva un filtro o alza la soglia, il profilo passa automaticamente a PD.
-            if any(not cfg.get(k, True) for k in FEATURE_KEYS) or float(cfg.get("ai_threshold", 0.0)) > 0:
+        if not locked and not to_pa:
+            # Se l'utente cambia un valore garantito dal profilo PA (un filtro spento, la soglia alzata, un ensemble
+            # ridotto a un solo motore), il profilo passa automaticamente a PD.
+            if pa_violations(cfg):
                 cfg["compliance_mode"] = "PD"
         cfg = normalize_settings(cfg)
         atomic_write_json(CONFIG_FILE, cfg, indent=4)
@@ -768,7 +897,7 @@ def save_config(updates, admin=False):
 # mai per la configurazione del server. Profilo PA o lock_settings: non si cambiano (Compliance Lock).
 # ----------------------------------------------------------------------------------------
 CENSOR_KEYS = tuple(k for k in FEATURE_KEYS if k.startswith("censor_"))
-CLIENT_OPTION_KEYS = ("ai_threshold", "enable_model_velvet", "enable_model_italian_ner", "enable_regex") + CENSOR_KEYS
+CLIENT_OPTION_KEYS = tuple(s.key for s in SETTINGS if s.client)     # dal registro: soglia, modelli, regole, categorie
 # numbered: etichette numerate [PERSONA_1], ripristinabili; generic: [PERSONA], irreversibili; blackout: ████, irreversibile
 MASKING_MODES = ("numbered", "generic", "blackout")
 BLACKOUT_LABEL = "████"

@@ -71,6 +71,16 @@
                 <button type="button" class="rc-btn rc-btn-sec" id="rcGateFind" data-en="Search the network">Cerca in rete</button>
             </div>
             <div id="rcGateList" class="rc-list"></div>
+            <div class="rc-gate-addons" id="rcGateAddons">
+                <strong class="rc-gate-addons-title" data-en="Optional browser extension &amp; Microsoft Office plugins">Estensione Chrome e plugin Office (opzionali)</strong>
+                <p class="rc-muted" data-en="Adds a 1-click «Anonymize all» button with configurable data categories for Google Docs/Sheets/Slides/Gmail, web pages, Word, Excel and PowerPoint.">Aggiunge «Anonimizza tutto» con rotellina categorie per Google Docs/Sheets/Slides/Gmail, pagine web, Word, Excel e PowerPoint.</p>
+                <div class="rc-addons-mini-grid">
+                    <label class="rc-check"><input type="checkbox" id="rcGateAddonChrome"><span>🌐 Google Chrome</span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcGateAddonWord"><span>📘 Microsoft Word</span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcGateAddonExcel"><span>📗 Microsoft Excel</span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcGateAddonPowerPoint"><span>📙 PowerPoint</span></label>
+                </div>
+            </div>
         </div>
     </section>
 
@@ -156,6 +166,7 @@
                 <a href="#rcSecOptions" data-en="Processing options">Opzioni di elaborazione</a>
                 <a href="#rcSecConnect" data-en="Connect your tools">Collega i tuoi strumenti</a>
                 <a href="#rcSecServer" class="rc-client-only" data-en="Server">Server</a>
+                <a href="#rcSecAddons" class="rc-client-only" data-en="Extensions &amp; plugins">Estensioni e plugin</a>
                 <a href="#rcSecUpdates" class="rc-client-only" data-en="Updates">Aggiornamenti</a>
             </nav>
 
@@ -235,6 +246,35 @@
                     <button type="button" class="rc-btn rc-btn-sec" id="rcServerFind" data-en="Search the network">Cerca in rete</button>
                 </div>
                 <div id="rcServerList" class="rc-list"></div>
+            </section>
+
+            <!-- Germano Client: estensione Chrome e plugin Office -->
+            <section class="rc-card rc-client-only" id="rcSecAddons">
+                <h2 data-en="Extensions &amp; plugins">Estensioni e plugin</h2>
+                <p class="rc-muted" data-en="Install the Google Chrome extension (Google Docs, Sheets, Slides, Gmail and Web) and the Microsoft Word, Excel and PowerPoint plugins connected to this Germano Client.">Installa l'estensione Google Chrome (Google Docs, Sheets, Slides, Gmail e Web) e i plugin Microsoft Word, Excel e PowerPoint collegati a questo Germano Client.</p>
+                <div class="rc-addons-grid">
+                    <label class="rc-check"><input type="checkbox" id="rcAddonChrome"><span><strong>🌐 Google Chrome</strong> <small class="rc-muted" id="rcAddonBadgeChrome">—</small></span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcAddonWord"><span><strong>📘 Microsoft Word</strong> <small class="rc-muted" id="rcAddonBadgeWord">—</small></span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcAddonExcel"><span><strong>📗 Microsoft Excel</strong> <small class="rc-muted" id="rcAddonBadgeExcel">—</small></span></label>
+                    <label class="rc-check"><input type="checkbox" id="rcAddonPowerPoint"><span><strong>📙 Microsoft PowerPoint</strong> <small class="rc-muted" id="rcAddonBadgePowerPoint">—</small></span></label>
+                </div>
+                <div class="rc-row" style="margin-top:10px;">
+                    <button type="button" class="rc-btn" id="rcAddonsApply" data-en="Apply">Applica</button>
+                    <span class="rc-muted" id="rcAddonsMsg" role="status"></span>
+                </div>
+                <div class="rc-addons-box">
+                    <p class="rc-muted" data-en="Chrome folder (load unpacked in <code>chrome://extensions</code>):">Cartella Chrome (carica estensione non pacchettizzata in <code>chrome://extensions</code>):</p>
+                    <div class="rc-row">
+                        <code id="rcAddonChromePath" class="rc-addon-code">—</code>
+                        <button type="button" class="rc-btn rc-btn-sec" id="rcAddonCopyChrome" data-en="Copy">Copia</button>
+                        <button type="button" class="rc-btn rc-btn-sec" id="rcAddonOpenChrome" data-en="Open folder">Apri cartella</button>
+                    </div>
+                    <p class="rc-muted" id="rcAddonOfficeStatus" style="margin-top:8px;">—</p>
+                    <div class="rc-row">
+                        <button type="button" class="rc-btn rc-btn-sec" id="rcAddonTrustCert" data-en="Trust local Office certificate">Installa certificato locale Office</button>
+                        <button type="button" class="rc-btn rc-btn-sec" id="rcAddonOpenOffice" data-en="Open Office manifests">Apri manifesti Office</button>
+                    </div>
+                </div>
             </section>
 
             <!-- Germano Client: aggiornamenti silenziosi (come Google Chrome) -->

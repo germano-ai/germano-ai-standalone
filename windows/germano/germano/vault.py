@@ -15,7 +15,16 @@ riscriveva tutto il JSON e il server lo rileggeva per intero (misurato nel turno
 - Migrazione automatica: al primo avvio con un JSON e senza database, il JSON viene importato per intero.
 - Cartella dati su un disco di rete (SMB/NFS, condivisione UNC): SQLite in WAL richiede memoria condivisa locale,
   quindi li' resta il solo JSON come prima. GERMANO_VAULT_BACKEND=json|sqlite forza la scelta.
-- Durabilita': synchronous=FULL (come la scrittura atomica con fsync del JSON). Nessuna cifratura, come prima.
+- Durabilita': synchronous=FULL (come la scrittura atomica con fsync del JSON).
+- Cifratura a riposo (2.00, INT-08): con l'archivio SQLite i dati reali sono sigillati uno per uno (secretbox: chiave
+  della cartella dati protetta da DPAPI su Windows, file 0600 su Linux e macOS), le chiavi di ricerca sono impronte
+  HMAC e la copia JSON e' un unico blocco sigillato. I Vault in chiaro delle versioni precedenti vengono cifrati da
+  soli al primo avvio (stesse etichette, nessuna perdita); un JSON in chiaro copiato a mano viene ancora importato.
+  Sui dischi di rete (solo JSON, cartella condivisa fra computer) il Vault resta in chiaro come prima: la chiave di
+  un utente non sarebbe leggibile dagli altri computer. GERMANO_VAULT_ENCRYPTION=0 disattiva la cifratura.
+- «Svuota Vault» (2.00, INT-09): secure_delete, troncamento del WAL e VACUUM, cosi' i valori non restano nelle pagine
+  libere del database; la vecchia copia JSON viene sovrascritta prima di essere sostituita e le copie di sicurezza
+  «.illeggibile-*» vengono eliminate.
 
 Solo il demone crea nuove etichette; il server legge (e svuota il vault solo a demone spento).
 """
@@ -28,7 +37,7 @@ import subprocess
 import threading
 import time
 
-from . import common
+from . import common, secretbox
 
 _L = "A-Za-zÀ-ÖØ-öø-ÿ"
 # Etichetta numerata: [PERSONA_1], [PERSONA 1], [ persona_1 ], [COD.FISCALE/P.IVA_3], [DATO_SANITARIO_2]
@@ -72,12 +81,6 @@ def iter_tags(text, tag_map):
         word = tag_map.get(_norm(m.group(1), m.group(2)))
         if word:
             yield m.start(), m.end(), word
-
-
-def contains_tags(text, tag_map):
-    for _ in iter_tags(text, tag_map):
-        return True
-    return False
 
 
 def contains_strict_tags(text, tag_map):
@@ -134,6 +137,36 @@ def _empty():
     return {"tag_to_word": {}, "word_to_tag": {}, "counters": {}}
 
 
+_BASE_RE = re.compile(r"^(\[.*)_\d{1,7}\]$", re.S)
+
+
+def _word_key(tag, word):
+    """Chiave di ricerca «[CATEGORIA]::valore in minuscolo» di una voce, ricavata dall'etichetta numerata e dal valore
+    (e' la stessa che label_for calcola quando crea la voce): serve a ricostruire l'indice in memoria quando il
+    database contiene solo le impronte delle chiavi."""
+    m = _BASE_RE.match(tag)
+    if not m or not isinstance(word, str):
+        return None
+    return f"{m.group(1)}]::{word.strip().lower()}"
+
+
+def _scrub_file(path):
+    """Sovrascrive un file con zeri prima di sostituirlo o eliminarlo (sui dischi tradizionali i dati non restano nei
+    blocchi liberati; sugli SSD la sovrascrittura fisica dipende dal dispositivo: vale la cifratura a riposo)."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "r+b") as f:
+            chunk = b"\0" * min(size, 1 << 20)
+            left = size
+            while left > 0:
+                f.write(chunk[:left])
+                left -= len(chunk[:left])
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------------------ dove si puo' usare SQLite
 _NETWORK_FS = {"nfs", "nfs4", "cifs", "smb", "smb2", "smb3", "smbfs", "afpfs", "fuse.sshfs", "sshfs", "9p", "webdav",
                "davfs", "fuse.davfs2", "ncpfs", "glusterfs", "ceph", "fuse.rclone"}
@@ -186,6 +219,7 @@ def _connect(path):
         conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
+        conn.execute("PRAGMA secure_delete=ON")     # le righe cancellate vengono azzerate, non solo scollegate
         for stmt in _SCHEMA:
             conn.execute(stmt)
         conn.execute("SELECT count(*) FROM tags").fetchone()
@@ -195,9 +229,10 @@ def _connect(path):
     return conn
 
 
-def _read_json_file(path):
+def _read_json_file(path, key_fn=None):
     """(dati, firma) del JSON; dati None se il file non c'e'. Mai sovrascrivere un vault illeggibile: se ne conserva
-    una copia (come prima del turno 26)."""
+    una copia (come prima del turno 26). `key_fn`: restituisce la chiave per aprire una copia JSON sigillata
+    (secretbox.KeyUnavailable risale: un Vault cifrato che non si apre non viene mai trattato come vuoto)."""
     try:
         st = os.stat(path)
         sig = f"{st.st_mtime_ns}:{st.st_size}"
@@ -207,6 +242,11 @@ def _read_json_file(path):
         try:
             with open(path, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
+            if isinstance(data, dict) and data.get("sealed") and isinstance(data.get("data"), str):
+                key = key_fn() if key_fn is not None else None
+                if key is None:
+                    raise secretbox.KeyUnavailable("copia JSON del Vault cifrata, chiave non disponibile")
+                data = json.loads(secretbox.open_text(key, data["data"], b"vault-json"))
             base = _empty()
             if isinstance(data, dict):
                 for k in base:
@@ -244,6 +284,35 @@ class Vault:
         self._norm_tags = None
         self._active_jobs = 0
         self._jobs_cond = threading.Condition(self._lock)
+        self._folder = os.path.dirname(os.path.abspath(path)) or "."
+        # cifratura a riposo: solo con l'archivio SQLite (disco locale); vedi l'intestazione del modulo
+        self.encrypted = self.use_sqlite and secretbox.enabled()
+        self._key = None
+
+    def _k(self, create=True):
+        """Chiave della cartella dati (creata al primo uso). None se non esiste e create=False."""
+        if self._key is None:
+            self._key = secretbox.load_key(self._folder, create=create)
+        return self._key
+
+    def _key_for_json(self):
+        return self._k(create=False)
+
+    def _seal(self, word):
+        return secretbox.seal_text(self._k(), word) if self.encrypted else word
+
+    def _wkey(self, key):
+        return secretbox.lookup(self._k(), key) if self.encrypted else key
+
+    def _compact(self, conn):
+        """Dopo una cancellazione o la migrazione: nessun valore deve restare nel WAL o nelle pagine libere."""
+        for stmt in ("PRAGMA wal_checkpoint(TRUNCATE)", "VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"):
+            try:
+                conn.execute(stmt).fetchall()
+            except sqlite3.Error as e:
+                common.log(f"Avviso: compattazione del Vault non completata ({stmt}: {e}); si riprova alla prossima.")
+                return False
+        return True
 
     def _rollback_quietly(self, conn):
         try:
@@ -282,7 +351,7 @@ class Vault:
             return None
 
     def _load_json_only(self):
-        data, _sig = _read_json_file(self.path)
+        data, _sig = _read_json_file(self.path, self._key_for_json)
         self._data = data or _empty()
         self._stat_sig = self._stat()
         self._map_cache = None
@@ -322,7 +391,9 @@ class Vault:
         conn = self._db()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            existing_tags = {normalize_tag(t) or t: (t, w) for t, w in conn.execute("SELECT tag, word FROM tags")}
+            key = self._k() if self.encrypted else self._k(create=False)
+            existing_tags = {normalize_tag(t) or t: (t, secretbox.open_text(key, w))
+                             for t, w in conn.execute("SELECT tag, word FROM tags")}
             added = 0
             accepted_tags = {}
             for tag, word in (data.get("tag_to_word") or {}).items():
@@ -334,7 +405,8 @@ class Vault:
                     if cur_word.strip().lower() == word.strip().lower():
                         accepted_tags[tag] = cur_tag
                     continue
-                rc = conn.execute("INSERT OR IGNORE INTO tags(tag, word) VALUES(?, ?)", (nt, word)).rowcount
+                rc = conn.execute("INSERT OR IGNORE INTO tags(tag, word) VALUES(?, ?)",
+                                  (nt, self._seal(word))).rowcount
                 if rc:
                     added += rc
                     existing_tags[nt] = (nt, word)
@@ -344,7 +416,7 @@ class Vault:
                     continue
                 mapped = accepted_tags.get(tag)
                 if mapped:
-                    conn.execute("INSERT OR IGNORE INTO wkeys(wkey, tag) VALUES(?, ?)", (key, mapped))
+                    conn.execute("INSERT OR IGNORE INTO wkeys(wkey, tag) VALUES(?, ?)", (self._wkey(key), mapped))
             for base, n in (data.get("counters") or {}).items():
                 try:
                     n = int(n)
@@ -369,7 +441,7 @@ class Vault:
             return False
         if sig == self._meta("json_sig"):
             return False
-        data, sig = _read_json_file(self.path)
+        data, sig = _read_json_file(self.path, self._key_for_json)
         if data is None:
             if sig:
                 # JSON illeggibile (copia di sicurezza gia' fatta): il database resta valido e la copia JSON verra'
@@ -401,9 +473,20 @@ class Vault:
             except BaseException:
                 self._rollback_quietly(conn)
                 raise
+        if self.encrypted and self._meta("enc") != "1":
+            self._encrypt_existing(conn)
+        key = self._k() if self.encrypted else self._k(create=False)
         data = _empty()
-        data["tag_to_word"] = {t: w for t, w in conn.execute("SELECT tag, word FROM tags ORDER BY id")}
-        data["word_to_tag"] = {k: t for k, t in conn.execute("SELECT wkey, tag FROM wkeys ORDER BY id")}
+        data["tag_to_word"] = {t: secretbox.open_text(key, w)
+                               for t, w in conn.execute("SELECT tag, word FROM tags ORDER BY id")}
+        # indice in memoria: chiavi in chiaro. Dal database arrivano solo quelle delle versioni precedenti (in chiaro);
+        # le impronte non sono invertibili, quindi la chiave di ogni voce si ricava da etichetta e valore.
+        data["word_to_tag"] = {k: t for k, t in conn.execute("SELECT wkey, tag FROM wkeys ORDER BY id")
+                               if not k.startswith(secretbox.LOOKUP_PREFIX)}
+        for t, w in data["tag_to_word"].items():
+            wk = _word_key(t, w)
+            if wk:
+                data["word_to_tag"].setdefault(wk, t)
         data["counters"] = {b: n for b, n in conn.execute("SELECT base, n FROM counters")}
         self._data = data
         self._generation = self._meta("generation", "0")
@@ -412,12 +495,63 @@ class Vault:
         if not self._json_time:
             self._json_time = time.time()      # copia JSON di un Vault grande: la prima tra JSON_EXPORT_S secondi
 
+    def _encrypt_existing(self, conn):
+        """Migrazione automatica di un Vault in chiaro (1.10 e precedenti): ogni valore viene sigillato e ogni chiave
+        di ricerca sostituita dalla sua impronta, in un'unica transazione; poi il database viene compattato perche' i
+        valori in chiaro non restino nelle pagine libere. Etichette, numerazione e contatori non cambiano."""
+        key = self._k()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            done = 0
+            for rid, word in conn.execute("SELECT id, word FROM tags").fetchall():
+                if not secretbox.is_sealed(word):
+                    conn.execute("UPDATE tags SET word=? WHERE id=?", (secretbox.seal_text(key, word), rid))
+                    done += 1
+            for rid, wkey in conn.execute("SELECT id, wkey FROM wkeys").fetchall():
+                if not wkey.startswith(secretbox.LOOKUP_PREFIX):
+                    conn.execute("UPDATE OR REPLACE wkeys SET wkey=? WHERE id=?", (secretbox.lookup(key, wkey), rid))
+            self._set_meta(conn, "enc", "1")
+            conn.execute("COMMIT")
+        except BaseException:
+            self._rollback_quietly(conn)
+            raise
+        if done:
+            self._compact(conn)
+            common.log(f"Vault: {done} corrispondenze cifrate a riposo (migrazione automatica dal Vault in chiaro "
+                       "della versione precedente; etichette invariate).")
+        self._json_due = True               # anche la copia JSON in chiaro va sostituita da quella sigillata
+        self._json_time = -1.0              # subito, al primo salvataggio (non dopo JSON_EXPORT_S secondi)
+        secretbox.protect_folder(self._folder)
+        for suffix in ("", "-wal", "-shm"):
+            secretbox.protect_file(self.db_path + suffix)
+
+    def export_plain(self):
+        """Vault completo nel formato JSON di sempre, IN CHIARO: per portarlo su un altro computer o tornare a una
+        versione precedente (la copia cifrata e' leggibile solo da questo utente su questo computer)."""
+        with self._lock:
+            self._ensure()
+            return {k: dict(v) for k, v in self._data.items() if isinstance(v, dict)}
+
     def _export_json(self):
         """Copia JSON completa (stesso formato di sempre), scritta in modo atomico; la firma si registra nel database
         per riconoscere poi una sostituzione a mano. Un errore (es. disco pieno) non ferma il lavoro: i dati sono gia'
-        nel database, la copia si riprova al salvataggio successivo."""
+        nel database, la copia si riprova al salvataggio successivo. Con la cifratura attiva il contenuto e' un unico
+        blocco sigillato; una copia in chiaro gia' presente viene sovrascritta prima di essere sostituita."""
         try:
-            common.atomic_write_json(self.path, self._data, indent=2)
+            if self.encrypted:
+                try:
+                    with open(self.path, "rb") as f:
+                        plain_copy = b'"sealed"' not in f.read(200)
+                except OSError:
+                    plain_copy = False
+                if plain_copy:
+                    _scrub_file(self.path)
+                body = json.dumps(self._data, ensure_ascii=False)
+                common.atomic_write_json(self.path, {"germano_vault": 1, "sealed": True,
+                                                     "data": secretbox.seal_text(self._k(), body, b"vault-json")}, indent=None)
+            else:
+                common.atomic_write_json(self.path, self._data, indent=2)
+            secretbox.protect_file(self.path)
         except OSError as e:
             common.log(f"Avviso: copia JSON del Vault non aggiornata ({e}); i dati sono nel database, si riprova piu' "
                        "tardi.")
@@ -441,6 +575,10 @@ class Vault:
             try:
                 self._load_sqlite()
                 return
+            except (secretbox.KeyUnavailable, secretbox.BadData):
+                # Vault cifrato che non si apre: MAI ripartire da un Vault vuoto o dal JSON (le etichette
+                # ricomincerebbero da 1 e i documenti gia' anonimizzati non sarebbero piu' ripristinabili)
+                raise
             except Exception as e:
                 common.log(f"ATTENZIONE: archivio SQLite del Vault non utilizzabile ({type(e).__name__}: {e}): si usa "
                            "il file JSON.")
@@ -476,8 +614,8 @@ class Vault:
                     conn.execute("BEGIN IMMEDIATE")
                     try:
                         for tag, word, key, base, n in self._pending:
-                            conn.execute("INSERT OR REPLACE INTO tags(tag, word) VALUES(?, ?)", (tag, word))
-                            conn.execute("INSERT OR REPLACE INTO wkeys(wkey, tag) VALUES(?, ?)", (key, tag))
+                            conn.execute("INSERT OR REPLACE INTO tags(tag, word) VALUES(?, ?)", (tag, self._seal(word)))
+                            conn.execute("INSERT OR REPLACE INTO wkeys(wkey, tag) VALUES(?, ?)", (self._wkey(key), tag))
                             conn.execute("INSERT INTO counters(base, n) VALUES(?, ?) ON CONFLICT(base) DO UPDATE SET "
                                          "n=max(n, excluded.n)", (base, n))
                         conn.execute("COMMIT")
@@ -487,7 +625,8 @@ class Vault:
                     self._pending = []
                     self._json_due = True
                 self._dirty = False
-                if self._json_due and (final or len(self._data["tag_to_word"]) <= JSON_SYNC_MAX
+                if self._json_due and (final or self._json_time < 0
+                                       or len(self._data["tag_to_word"]) <= JSON_SYNC_MAX
                                        or time.time() - self._json_time >= JSON_EXPORT_S):
                     self._export_json()
                 return
@@ -592,6 +731,7 @@ class Vault:
                         self._rollback_quietly(conn)
                         raise
                     self._generation = str(gen)
+                    self._compact(conn)             # 2.00 (INT-09): niente valori nel WAL o nelle pagine libere
                 except Exception as e:
                     common.log(f"ATTENZIONE: archivio SQLite del Vault non svuotato ({e}): si usa il file JSON.")
                     self.use_sqlite = False
@@ -617,12 +757,29 @@ class Vault:
             self._pending = []
             self._map_cache = None
             self._norm_tags = set()
+            _scrub_file(self.path)                  # la vecchia copia JSON non resta nei blocchi liberati
             if self.use_sqlite:
                 self._dirty = False
                 self._export_json()
             else:
                 self._dirty = True
                 self.flush()
+            self._remove_backups()
+
+    def _remove_backups(self):
+        """Copie di sicurezza «.illeggibile-*» del Vault (JSON o database messi da parte): contengono i dati di
+        prima, quindi «Svuota Vault» elimina anche quelle."""
+        folder = self._folder
+        names = (os.path.basename(self.path) + ".illeggibile-", os.path.basename(self.db_path) + ".illeggibile-")
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            return
+        for name in entries:
+            if name.startswith(names):
+                p = os.path.join(folder, name)
+                _scrub_file(p)
+                common.remove_quietly(p)
 
 
 class VaultReader:
@@ -635,6 +792,9 @@ class VaultReader:
         self.use_sqlite = sqlite_backend(os.path.dirname(os.path.abspath(path)) or ".")
         self._json = Vault(path)
         self._json.use_sqlite = False
+        self._json.encrypted = False                # la copia JSON sigillata si apre con la chiave, in sola lettura
+        self._folder = os.path.dirname(os.path.abspath(path)) or "."
+        self._key = None
         self._lock = threading.Lock()
         self._conn = None
         self._db_ino = None
@@ -697,9 +857,12 @@ class VaultReader:
         if gen != self._gen:
             self._gen, self._last_id, self._items, self._map = gen, 0, {}, {}
         if rows:
+            if self._key is None and any(secretbox.is_sealed(w) for _r, _t, w in rows):
+                self._key = secretbox.load_key(self._folder, create=False)
             new_items = dict(self._items)
             new_map = dict(self._map)                 # chi ha gia' una mappa la usa intatta (oggetto non modificato)
             for rid, tag, word in rows:
+                word = secretbox.open_text(self._key, word)
                 new_items[tag] = word
                 nt = normalize_tag(tag)
                 if nt and word:
@@ -718,6 +881,13 @@ class VaultReader:
             except sqlite3.DatabaseError:
                 self._close_conn_locked()
                 return False
+            except (secretbox.KeyUnavailable, secretbox.BadData) as e:
+                # Vault cifrato che questo utente non puo' aprire: nessuna voce (mai dati sigillati al posto dei veri)
+                if not getattr(self, "_key_warned", False):
+                    self._key_warned = True
+                    common.log(f"ATTENZIONE: Vault cifrato non leggibile ({e}).")
+                self._gen, self._last_id, self._items, self._map = None, 0, {}, {}
+                return True
 
     def generation(self):
         if self._sqlite():

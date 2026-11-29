@@ -1,19 +1,22 @@
-"""Germano Client v1.10 - pannello locale (si apre in una finestra app dedicata, via germano_desktop.py).
+"""Germano Client v2.00 - pannello locale (si apre in una finestra app dedicata, via germano_desktop.py).
 
 E' LO STESSO Remote Control del Germano Server (remote/remote.html, remote.js, remote.css, harness.js, harness.css:
 copie identiche di quelli del server), servito qui su 127.0.0.1: le sue richieste (/api/remote/v1/..., /api/auth/...,
-/api/harness/v2/...) vengono inoltrate al Germano Server configurato, aggiungendo la sessione dell'utente salvata in
-client_config.json (mai consegnata alla pagina). L'Harness AI arriva in streaming: ogni evento del server (Glass
-Window compresa) passa subito alla pagina, e l'interruzione chiude anche la connessione verso il server.
-Funzioni in piu' rispetto al browser: ricerca del server in rete (UDP), indirizzo del server, Guida offline e
-aggiornamenti silenziosi del client (client_updater.py). Prima di inoltrare qualsiasi dato si verifica che
+/api/harness/v2/..., /api/addons/v1/...) vengono inoltrate al Germano Server configurato, aggiungendo la sessione
+dell'utente salvata in client_config.json (mai consegnata alla pagina). L'Harness AI arriva in streaming: ogni evento
+del server (Glass Window compresa) passa subito alla pagina, e l'interruzione chiude anche la connessione verso il server.
+Funzioni in piu' rispetto al browser: ricerca del server in rete (UDP), indirizzo del server, gestione estensione Chrome
+e plugin Microsoft Office (Word, Excel, PowerPoint con listener HTTPS loopback 127.0.0.1:<porta+3>), Guida offline e
+aggiornamenti firmati Ed25519 del client (client_updater.py). Prima di inoltrare qualsiasi dato si verifica che
 all'indirizzo risponda davvero un Germano Server (nessun dato verso servizi sconosciuti).
 """
 import argparse
+import atexit
 import http.client
 import json
 import os
 import re
+import ssl
 import sys
 import threading
 import time
@@ -23,6 +26,7 @@ import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
+import addons_manager as gaddons  # noqa: E402
 import client  # noqa: E402  (stesse funzioni della riga di comando)
 import client_updater  # noqa: E402
 from flask import Flask, Response, jsonify, request, send_file  # noqa: E402
@@ -34,16 +38,53 @@ STATIC_FILES = ("remote.js", "remote.css", "harness.js", "harness.css")
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
 # Intestazioni inoltrate al server (la chiave API del servizio passa solo verso il server, mai salvata qui)
-_FORWARD = ("Content-Type", "X-Germano-Lang", "X-Germano-Provider-Key")
+_FORWARD = ("Content-Type", "X-Germano-Lang", "X-Germano-Provider-Key", "X-Germano-Addon")
 _verified = {"base": None, "at": 0.0}
 _lock = threading.Lock()
 UPDATER = client_updater.ClientUpdater(settings=client.load_config)
+
+_ADDON_SOURCES = frozenset(("chrome", "word", "excel", "powerpoint"))
+_ADDON_EXT_ORIGIN_RE = re.compile(r"^(?:chrome-extension|moz-extension|ms-browser-extension)://[A-Za-z0-9._-]{4,128}$")
+_ADDON_LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$")
+_OFFICE_ALLOWED_EXT = frozenset((".html", ".js", ".css", ".png", ".xml", ".json", ".svg", ".ico"))
+_OFFICE_CSP = ("default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; "
+               "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+               "connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* http://localhost:* https://localhost:*; "
+               "object-src 'none'; base-uri 'none'")
+_TAG_RE = re.compile(r"\[[A-Z0-9_]+\]")
+_office_https_lock = threading.RLock()
+_office_https_state = {"server": None, "port": 0}
+
+
+def _addon_origin_valid(origin):
+    o = str(origin or "").strip()
+    return bool(o and (_ADDON_EXT_ORIGIN_RE.match(o) or _ADDON_LOOPBACK_ORIGIN_RE.match(o)))
+
+
+def _addon_cors_allowed():
+    if not request.path.startswith("/api/addons/v1/"):
+        return False
+    origin = (request.headers.get("Origin") or "").strip()
+    if not _addon_origin_valid(origin):
+        return False
+    if request.method == "OPTIONS":
+        return True
+    src = (request.headers.get("X-Germano-Addon") or "").strip().lower()
+    return src in _ADDON_SOURCES
 
 
 @app.after_request
 def _no_cache(resp):
     resp.headers["Cache-Control"] = "no-store"
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if _addon_cors_allowed():
+        resp.headers["Access-Control-Allow-Origin"] = (request.headers.get("Origin") or "").strip()
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Germano-Addon, X-Germano-Lang, X-Germano-Auth"
+        resp.headers["Access-Control-Max-Age"] = "600"
+    if request.path.startswith("/addons/office/"):
+        resp.headers.setdefault("Content-Security-Policy", _OFFICE_CSP)
     if request.path == "/":
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Content-Security-Policy", (
@@ -110,12 +151,17 @@ def _guard():
     if _bad_path(request.path):
         return jsonify({"error": "Percorso non valido."}), 400
     if request.method not in ("GET", "HEAD", "OPTIONS"):
-        sfs = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if sfs in ("cross-site", "same-site"):
-            return jsonify({"error": "Richiesta da un altro sito o porta bloccata."}), 403
-        origin = request.headers.get("Origin")
-        if origin and not _origin_matches_request(origin):
-            return jsonify({"error": "Richiesta da un sito o porta esterni bloccata."}), 403
+        if not _addon_cors_allowed():
+            sfs = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs in ("cross-site", "same-site"):
+                return jsonify({"error": "Richiesta da un altro sito o porta bloccata."}), 403
+            origin = request.headers.get("Origin")
+            if origin and not _origin_matches_request(origin):
+                return jsonify({"error": "Richiesta da un sito o porta esterni bloccata."}), 403
+    elif request.path.startswith("/api/addons/v1/"):
+        origin = (request.headers.get("Origin") or "").strip()
+        if origin and not _origin_matches_request(origin) and not _addon_cors_allowed():
+            return jsonify({"error": "Richiesta da un altro sito bloccata."}), 403
     return None
 
 
@@ -386,10 +432,171 @@ def proxy_logout():
     return jsonify({"status": "success"})
 
 
+# ------------------------------------------------------------------ estensione Chrome e plugin Microsoft Office
+def _stop_office_https():
+    with _office_https_lock:
+        srv = _office_https_state["server"]
+        _office_https_state["server"] = None
+        _office_https_state["port"] = 0
+        if srv is not None:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:
+                pass
+
+
+def _sync_office_https():
+    with _office_https_lock:
+        st = gaddons.get_status(edition="client", program_dir=BASE_DIR, http_port=PORT)
+        if not st.get("any_office_installed"):
+            _stop_office_https()
+            return False
+        https_port = int(st["office_https_port"])
+        if _office_https_state["server"] is not None and _office_https_state["port"] == https_port:
+            return True
+        _stop_office_https()
+        cert_path, key_path = gaddons.office_tls_paths(edition="client")
+        if not (os.path.isfile(cert_path) and os.path.isfile(key_path)):
+            ok, cert_path, key_path, _note = gaddons._ensure_office_tls(st["addons_root"], trust=False)
+            if not ok:
+                return False
+        try:
+            from werkzeug.serving import make_server
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+            srv = make_server("127.0.0.1", https_port, app, threaded=True, ssl_context=ctx)
+        except Exception:
+            return False
+        threading.Thread(target=srv.serve_forever, name="germano-client-office-https", daemon=True).start()
+        _office_https_state["server"] = srv
+        _office_https_state["port"] = https_port
+        return True
+
+
+@app.route("/client/addons/status", methods=["GET"])
+def client_addons_status():
+    st = gaddons.get_status(edition="client", program_dir=BASE_DIR, http_port=PORT)
+    st["office_https_running"] = _office_https_state["server"] is not None
+    st["status"] = "success"
+    return jsonify(st)
+
+
+@app.route("/client/addons/apply", methods=["POST"])
+def client_addons_apply():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Richiesta JSON non valida."}), 400
+    sel = {k: bool(data[k]) for k in gaddons.ADDON_KEYS if k in data}
+    res = gaddons.apply_selection(sel, edition="client", program_dir=BASE_DIR, http_port=PORT)
+    res["office_https_running"] = _sync_office_https()
+    res["status"] = "success" if res.get("ok") else "error"
+    return jsonify(res), (200 if res.get("ok") else 500)
+
+
+@app.route("/client/addons/open-folder", methods=["POST"])
+def client_addons_open_folder():
+    data = request.get_json(silent=True) or {}
+    target = "chrome" if str(data.get("target") or "chrome").lower() == "chrome" else "office"
+    ok, info = gaddons.open_folder(target, edition="client")
+    return jsonify({"status": "success" if ok else "error", "path": info if ok else "",
+                    "message": "" if ok else info}), (200 if ok else 404)
+
+
+@app.route("/client/addons/trust-cert", methods=["POST"])
+def client_addons_trust_cert():
+    res = gaddons.trust_office_certificate(edition="client")
+    return jsonify({"status": "success" if res.get("ok") else "error", **res}), (200 if res.get("ok") else 500)
+
+
+@app.route("/addons/office/<path:filename>", methods=["GET"])
+def client_addons_office_asset(filename):
+    clean = str(filename or "").replace("\\", "/").lstrip("/")
+    if not clean or ".." in clean.split("/") or "/" in clean:
+        return Response("Not found", status=404)
+    ext = os.path.splitext(clean)[1].lower()
+    if ext not in _OFFICE_ALLOWED_EXT:
+        return Response("Forbidden", status=403)
+    src_dir = os.path.join(BASE_DIR, "addons", "office")
+    full = os.path.realpath(os.path.join(src_dir, clean))
+    try:
+        if os.path.commonpath([full, os.path.realpath(src_dir)]) != os.path.realpath(src_dir):
+            return Response("Forbidden", status=403)
+    except ValueError:
+        return Response("Forbidden", status=403)
+    if not os.path.isfile(full):
+        return Response("Not found", status=404)
+    if clean.startswith("manifest-") and ext == ".xml":
+        https_port = gaddons.office_https_port(edition="client", http_port=PORT)
+        xml = gaddons._render_office_manifest(open(full, "r", encoding="utf-8").read(),
+                                              f"https://127.0.0.1:{https_port}/addons/office")
+        return Response(xml, mimetype="application/xml")
+    return send_file(full)
+
+
+@app.route("/api/addons/v1/<path:_sub>", methods=["OPTIONS"])
+def client_addons_v1_preflight(_sub):
+    return Response(status=204)
+
+
+@app.route("/api/addons/v1/info", methods=["GET", "OPTIONS"])
+def client_addons_v1_info():
+    if request.method == "OPTIONS":
+        return Response(status=204)
+    res, err, code = _forward("/api/addons/v1/info")
+    if err is not None:
+        return err, code
+    st, raw = res
+    if st == 200:
+        out = client._json(raw)
+        if isinstance(out, dict):
+            out["edition"] = "client"
+            return jsonify(out)
+    return Response(raw, status=st, content_type="application/json")
+
+
+@app.route("/api/addons/v1/anonymize", methods=["POST", "OPTIONS"])
+def client_addons_v1_anonymize():
+    if request.method == "OPTIONS":
+        return Response(status=204)
+    res, err, code = _forward("/api/addons/v1/anonymize")
+    if err is not None:
+        return err, code
+    st, raw = res
+    return Response(raw, status=st, content_type="application/json")
+
+
+@app.route("/api/addons/v1/restore", methods=["POST", "OPTIONS"])
+def client_addons_v1_restore():
+    """Ripristino locale sulla sola mappa di sessione del plugin (nessuna esposizione del Vault remoto)."""
+    if request.method == "OPTIONS":
+        return Response(status=204)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON non valido."}), 400
+    texts = data.get("texts")
+    raw_map = data.get("mapping")
+    if not isinstance(texts, list) or not isinstance(raw_map, dict):
+        return jsonify({"status": "error", "message": "Parametri 'texts' e 'mapping' richiesti."}), 400
+    tag_map = {}
+    for k, v in raw_map.items():
+        nk = str(k or "").strip().upper()
+        if nk.startswith("[") and nk.endswith("]") and isinstance(v, str) and v:
+            tag_map[nk] = v
+
+    def _sub(m):
+        return tag_map.get(m.group(0).upper(), m.group(0))
+
+    restored = [_TAG_RE.sub(_sub, t if isinstance(t, str) else str(t or "")) for t in texts]
+    return jsonify({"status": "success", "results": restored})
+
+
 def main():
     import logging
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     from werkzeug.serving import run_simple
+    atexit.register(_stop_office_https)
+    _sync_office_https()
     UPDATER.start_background()   # controllo silenzioso, solo con la connessione a Internet segnalata dal sistema
     run_simple("127.0.0.1", PORT, app, threaded=True, use_reloader=False, use_debugger=False)
     return 0

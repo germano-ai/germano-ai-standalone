@@ -253,9 +253,9 @@ def _setup_output():
 def get_version():
     try:
         with open(os.path.join(BASE_DIR, "VERSION"), "r", encoding="utf-8-sig") as f:
-            return f.read().strip() or "1.10"
+            return f.read().strip() or "2.00"
     except OSError:
-        return "1.10"
+        return "2.00"
 
 
 def _clean(value, limit=60):
@@ -1516,6 +1516,47 @@ def _menu_ask():
                                           model=model or None, key=key or None))
 
 
+def cmd_addons(args):
+    """Gestisce l'estensione Chrome e i plugin Microsoft Office (Word, Excel, PowerPoint) di Germano Client."""
+    import addons_manager as gaddons
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    sel = {}
+    action = getattr(args, "action", "status") or "status"
+    val = (action != "uninstall")
+    if getattr(args, "all", False):
+        sel = {k: val for k in gaddons.ADDON_KEYS}
+    else:
+        if getattr(args, "office", False):
+            for k in gaddons.OFFICE_KEYS:
+                sel[k] = val
+        for k in gaddons.ADDON_KEYS:
+            if getattr(args, k, False):
+                sel[k] = val
+    if action in ("install", "uninstall") and not sel:
+        print("Indica almeno un'estensione: --chrome, --word, --excel, --powerpoint, --office o --all.")
+        return ERR_USAGE
+    if sel:
+        res = gaddons.apply_selection(sel, edition="client", program_dir=base_dir, http_port=8360)
+        items = res["items"]
+        for k in gaddons.ADDON_KEYS:
+            it = items[k]
+            print(f"  {k:10s}: {'installato' if it['installed'] else 'non installato'}"
+                  + (f" ({it['path']})" if it["path"] else ""))
+        if not res.get("ok"):
+            for e in res.get("errors") or []:
+                print(f"  ERRORE: {e}")
+            return ERR_USAGE
+        return OK
+    st = gaddons.get_status(edition="client", program_dir=base_dir, http_port=8360)
+    print(f"Estensioni e plugin Germano Client (HTTPS Office locale: porta {st['office_https_port']}):")
+    for k in gaddons.ADDON_KEYS:
+        it = st["items"][k]
+        det = "rilevato" if it["detected"] else "non rilevato"
+        print(f"  {k:10s}: {'installato' if it['installed'] else 'non installato':14s} [{det}]"
+              + (f"  {it['path']}" if it["path"] else ""))
+    return OK
+
+
 def interactive():
     print("=" * 64)
     print(f"  GERMANO CLIENT v{get_version()}  -  harness LAN per le AI")
@@ -1609,10 +1650,20 @@ def main(argv=None):
     sm.add_argument("--api-token", dest="api_token", default=None, help="token delle integrazioni del server")
     su = sub.add_parser("utcp", parents=[common], help="indirizzi MCP/UTCP/OpenAPI del server e strumenti del manuale")
     su.add_argument("--json", action="store_true", help="stampa il manuale UTCP completo")
+    sad = sub.add_parser("addons", help="gestisce l'estensione Chrome e i plugin Word, Excel e PowerPoint")
+    sad.add_argument("action", nargs="?", choices=("status", "install", "uninstall"), default="status",
+                     help="status (predefinito), install o uninstall")
+    sad.add_argument("--chrome", action="store_true", help="estensione Google Chrome (Google Docs/Sheets/Slides/Gmail + Web)")
+    sad.add_argument("--word", action="store_true", help="plugin Microsoft Word")
+    sad.add_argument("--excel", action="store_true", help="plugin Microsoft Excel")
+    sad.add_argument("--powerpoint", action="store_true", help="plugin Microsoft PowerPoint")
+    sad.add_argument("--office", action="store_true", help="tutti i plugin Microsoft Office (Word, Excel, PowerPoint)")
+    sad.add_argument("--all", action="store_true", help="Chrome + Word + Excel + PowerPoint")
     args = p.parse_args(argv)
     handlers = {"discover": cmd_discover, "status": cmd_status, "models": cmd_models, "ask": cmd_ask,
                 "launch": cmd_launch, "send": cmd_send, "config": cmd_config, "login": cmd_login,
-                "logout": cmd_logout, "options": cmd_options, "mcp": cmd_mcp, "utcp": cmd_utcp}
+                "logout": cmd_logout, "options": cmd_options, "mcp": cmd_mcp, "utcp": cmd_utcp,
+                "addons": cmd_addons}
     try:
         if not args.cmd:
             return interactive()

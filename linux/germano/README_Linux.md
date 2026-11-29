@@ -1,11 +1,11 @@
-# Germano AI 1.10 — Suite completa per Linux
+# Germano AI 2.00 — Suite completa per Linux
 
 ## Installazione
-Scarica **`germano-1.10.deb`** da https://download.germano.ai/ (pensato per **Ubuntu 26.04 LTS**; adatto alle
+Scarica **`germano-2.00.deb`** da https://download.germano.ai/ (pensato per **Ubuntu 26.04 LTS**; adatto alle
 distribuzioni Debian/Ubuntu a 64 bit con glibc 2.34 o successiva) e fai doppio clic (Centro app), oppure da terminale:
 
 ```bash
-sudo apt install ./germano-1.10.deb
+sudo apt install ./germano-2.00.deb
 ```
 
 Il pacchetto contiene tutto (programma, Python 3.11 con le librerie, Qt WebEngine per la finestra, gli 11 modelli IA locali (3 ensemble ONNX, visione e Sistema 2),
@@ -36,6 +36,14 @@ automatica, 8182/udp solo dalla rete locale.
 
 Il pacchetto `.deb` non apre Germano alla fine dell'installazione: apt e il Centro app installano come amministratore,
 fuori dalla sessione grafica dell'utente.
+
+## Novità della 2.00: tutti i modelli in ONNX Runtime, senza PyTorch
+Testo a 3 modelli (Privacy Filter Q4 + Italian NER XXL + GLiNER2-PII), OCR a due lettori con verifica dei codici
+(PP-OCRv5 + PP-OCRv6), firme e targhe con rilevatori nuovi in unione, audio (Parakeet TDT v3 + Whisper), Sistema 2
+con Qwen3.5-0.8B Q6_K e decisioni ripetibili. Vault cifrato a riposo, aggiornamenti accettati solo se firmati,
+manifesti con licenza e impronta di ogni modello. La versione precedente non trovava le firme dei documenti reali:
+**ricontrolla i documenti con firme elaborati con la 1.10.** Tutti i dettagli, e le novità della 1.10, sono in
+`LEGGIMI_v2.00.md` e in `CHANGELOG.md`, nella cartella del programma.
 
 ## Novità della 1.00: dock rapido modello ed effort + menu unificato per ogni sistema
 Nella barra del compositore cambi **modello** ed **effort** in un clic senza aprire il menu; aprendo il menu
@@ -131,4 +139,4 @@ WebEngine), `icons/`, `Germano.desktop` (voce di menu per la copia di sviluppo) 
 Windows (`coerenza_sorgenti.py`) e poi aggiunge il Python per Linux e le librerie di `dipendenze/linux` (comprese le
 poche librerie X11 per Qt che Ubuntu 26.04 non installa), llama.cpp, 7-Zip e i modelli di `modelli/`.
 Esecuzione dai sorgenti:
-`pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu`, poi `./germano.sh`.
+`pip install -r requirements.txt`, poi `./germano.sh`.
