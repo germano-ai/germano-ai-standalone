@@ -34,7 +34,7 @@ from flask import Flask, Response, jsonify, request, send_file  # noqa: E402
 APP_VERSION = client.get_version()
 PORT = int(os.environ.get("GERMANO_PORT") or 0) or 8360
 REMOTE_DIR = os.path.join(BASE_DIR, "remote")
-STATIC_FILES = ("remote.js", "remote.css", "harness.js", "harness.css")
+STATIC_FILES = ("remote.js", "remote.css", "harness.js", "harness.css", "assistant.js", "assistant.css")
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
 # Intestazioni inoltrate al server (la chiave API del servizio passa solo verso il server, mai salvata qui)
@@ -235,6 +235,25 @@ def client_discover():
                                  "version": s.get("version"), "engine_ready": bool(s.get("engine_ready")),
                                  "auth_required": bool(s.get("auth_required", s.get("token_required")))}
                                 for s in found]})
+
+
+# ------------------------------------------------------------------ preferenze dell'interfaccia del client
+@app.route("/client/prefs", methods=["GET", "POST"])
+def client_prefs():
+    """Assistente interattivo «Occhialoni» (2.00, turno 42): preferenza salvata in client_config.json. Rotta propria:
+    /client/config azzererebbe l'indirizzo del server se ricevesse un corpo senza «server»."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not isinstance(data.get("enable_assistant"), bool):
+            return jsonify({"status": "error", "message": "enable_assistant (true/false) richiesto."}), 400
+        cfg = client.load_config()
+        cfg["enable_assistant"] = data["enable_assistant"]
+        try:
+            client.save_config(cfg)
+        except client.ClientError as e:
+            return jsonify({"status": "error", "message": str(e)}), 400
+    cfg = client.load_config()
+    return jsonify({"status": "success", "enable_assistant": cfg.get("enable_assistant", True) is not False})
 
 
 # ------------------------------------------------------------------ aggiornamenti silenziosi del client

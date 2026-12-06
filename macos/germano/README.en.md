@@ -2,7 +2,7 @@
 
  *Leggi questo documento in altre lingue: [Italiano](README.md)*
 
-**Version 2.00** (November 29, 2026): **every model in ONNX Runtime, no PyTorch**, new signature and plate detectors, encrypted Vault, signed updates, model manifests (details below). Version 1.10 (November 25, 2026) had introduced: **upgraded anonymization engine with 3 local ONNX ensembles** — 3-model parallel text ensemble (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* with **custom zero-shot categories**), OCR Ensemble (*PP-OCRv5 + PP-OCRv6*, up to 100% PII recall on scans) and Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, with fuzzy cross-redaction of spoken PII). See [What's new in 1.10](#whats-new-in-110-upgraded-engine-with-3-onnx-ensembles--custom-zero-shot-categories) and the [CHANGELOG](CHANGELOG.en.md).
+**Version 2.10** (December 6, 2026): **«Glasses» interactive assistant** (contextual help with «Show me how» step-by-step tours jumping next to real buttons) and **reorganized offline/online Knowledge Base in 14 chapters and 5 areas**, natively styled into the app with **instant search and 8 area filters**. **Version 2.00** (November 29, 2026) had introduced: **every model in ONNX Runtime, no PyTorch**, new signature and plate detectors, encrypted Vault, signed updates, model manifests (details below). Version 1.10 (November 25, 2026) had introduced: **upgraded anonymization engine with 3 local ONNX ensembles** — 3-model parallel text ensemble (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* with **custom zero-shot categories**), OCR Ensemble (*PP-OCRv5 + PP-OCRv6*, up to 100% PII recall on scans) and Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, with fuzzy cross-redaction of spoken PII). See [What's new in 1.10](#whats-new-in-110-upgraded-engine-with-3-onnx-ensembles--custom-zero-shot-categories) and the [CHANGELOG](CHANGELOG.en.md).
 
 *<span style="color: #007bff; font-weight: bold;">Use Case 1</span>: You simply have a large number of documents to anonymize on your computer or server or NAS. Germano works in standalone mode and returns the anonymized documents; it supports many formats and is highly configurable. You simply copy the folder containing the files into input and receive the anonymized files in the output folder. Germano maintains the original directory and subfolder structure. Germano anonymizes text, prompts and faces and is compatible with the GDPR; Germano is a local and offline Windows application (does not require internet access to work).*
 
@@ -28,6 +28,11 @@ Germano opens on the **Chatbot & AI Agents** tab, where you talk to the AI you p
  **[DOWNLOAD GERMANO AI STANDALONE](https://download.germano.ai)**
 
 ---
+
+## What's new in 2.10: «Glasses» interactive assistant & integrated Knowledge Base
+
+- **«Glasses» contextual assistant (Dashboard, Remote Control & Client):** activates automatically, offers context-aware questions and with **«Show me how»** jumps left and right next to the actual buttons guiding you step by step (10 guided tours), with a direct Knowledge Base link at the end of every bubble, an always-visible **×** close button and a Settings toggle (`enable_assistant`).
+- **Guide reorganized and built into the app:** 14 chapters in 5 areas (from quick start to the APIs, FAQ at the end), an «At a glance» box at the top of every chapter, instant search with area filters, long examples and FAQ in expandable boxes, «Copy» buttons; inside the Dashboard and the Remote Control it uses the app's own look, opened on its own (`GUIDA_OFFLINE.html`) it has a compact header. Works without Internet.
 
 ## What's new in 2.00: everything in ONNX, new signature and plate detection, trust and manifests
 
@@ -124,7 +129,7 @@ Germano becomes a **tool** for other systems: Claude Desktop, Claude Code, Googl
 - **Settings › MCP & UTCP integrations:** addresses and configurations to copy, **Connect with 1 click** to the clients found on the PC (with a backup of their file), Input → Output flow test, token for the network.
 - **Security:** if the engine is not ready the request is blocked (never clear data presented as safe), the Vault is never listed and restoration covers only the placeholders present; from the network the integration token or a user session is needed and restoration covers only the data of one's own anonymization; file paths are limited to the allowed folders.
 
-Details, tests (also with the official MCP and UTCP SDKs) and known limitations in the [CHANGELOG](CHANGELOG.en.md); full manual in the Guide, chapter 11.
+Details, tests (also with the official MCP and UTCP SDKs) and known limitations in the [CHANGELOG](CHANGELOG.en.md); full manual in the Guide, chapter 12.
 
 ---
 
@@ -307,7 +312,7 @@ GET  http://127.0.0.1:8181/openapi.json            # OpenAPI 3.1
 POST http://127.0.0.1:8181/api/v1/anonymize-text   # and anonymize-file, inspect-entities, leak-check,
                                                    # deanonymize-text, deanonymize-file, workflow-roundtrip
 ```
-The same 8 tools in MCP, UTCP, OpenAPI and REST: on the way in they anonymize, inspect and check for leaks, on the way out they restore the original data only for the placeholders present. From this computer no key is needed; from the network (Server mode) `Authorization: Bearer <token>` is required with the token of *Settings › MCP & UTCP integrations*. JSON-RPC, curl, n8n and Python examples in the Guide, chapter 11.
+The same 8 tools in MCP, UTCP, OpenAPI and REST: on the way in they anonymize, inspect and check for leaks, on the way out they restore the original data only for the placeholders present. From this computer no key is needed; from the network (Server mode) `Authorization: Bearer <token>` is required with the token of *Settings › MCP & UTCP integrations*. JSON-RPC, curl, n8n and Python examples in the Guide, chapter 12.
 
 ---
 

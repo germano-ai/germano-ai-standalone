@@ -47,6 +47,8 @@ MIRRORS = (
     ("static/remote.js", "remote/remote.js", ALL),
     ("static/remote.css", "remote/remote.css", ALL),
     ("templates/remote.html", "remote/remote.html", ALL),
+    ("static/assistant.js", "remote/assistant.js", ALL),     # 2.00 (turno 42): assistente interattivo «Occhialoni»
+    ("static/assistant.css", "remote/assistant.css", ALL),
     ("GUIDA_OFFLINE.html", "GUIDA_OFFLINE.html", ALL),
 )
 # Cartelle specchio complete suite -> client (ogni file dentro la cartella deve restare identico)

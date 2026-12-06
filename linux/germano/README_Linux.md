@@ -1,11 +1,11 @@
-# Germano AI 2.00 — Suite completa per Linux
+# Germano AI 2.10 — Suite completa per Linux
 
 ## Installazione
-Scarica **`germano-2.00.deb`** da https://download.germano.ai/ (pensato per **Ubuntu 26.04 LTS**; adatto alle
+Scarica **`germano-2.10.deb`** da https://download.germano.ai/ (pensato per **Ubuntu 26.04 LTS**; adatto alle
 distribuzioni Debian/Ubuntu a 64 bit con glibc 2.34 o successiva) e fai doppio clic (Centro app), oppure da terminale:
 
 ```bash
-sudo apt install ./germano-2.00.deb
+sudo apt install ./germano-2.10.deb
 ```
 
 Il pacchetto contiene tutto (programma, Python 3.11 con le librerie, Qt WebEngine per la finestra, gli 11 modelli IA locali (3 ensemble ONNX, visione e Sistema 2),
@@ -37,13 +37,17 @@ automatica, 8182/udp solo dalla rete locale.
 Il pacchetto `.deb` non apre Germano alla fine dell'installazione: apt e il Centro app installano come amministratore,
 fuori dalla sessione grafica dell'utente.
 
+## Novità della 2.10: Assistente interattivo «Occhialoni» e Knowledge Base integrata
+- **Assistente «Occhialoni»** attivo automaticamente, chiudibile con ×, disattivabile da Impostazioni, con guide interattive «Mostrami come farlo» e link diretti alla Knowledge Base.
+- **Guida riorganizzata in 14 capitoli / 5 aree**, integrata nella grafica dell'app con ricerca istantanea offline e 8 filtri per area.
+
 ## Novità della 2.00: tutti i modelli in ONNX Runtime, senza PyTorch
 Testo a 3 modelli (Privacy Filter Q4 + Italian NER XXL + GLiNER2-PII), OCR a due lettori con verifica dei codici
 (PP-OCRv5 + PP-OCRv6), firme e targhe con rilevatori nuovi in unione, audio (Parakeet TDT v3 + Whisper), Sistema 2
 con Qwen3.5-0.8B Q6_K e decisioni ripetibili. Vault cifrato a riposo, aggiornamenti accettati solo se firmati,
 manifesti con licenza e impronta di ogni modello. La versione precedente non trovava le firme dei documenti reali:
 **ricontrolla i documenti con firme elaborati con la 1.10.** Tutti i dettagli, e le novità della 1.10, sono in
-`LEGGIMI_v2.00.md` e in `CHANGELOG.md`, nella cartella del programma.
+`LEGGIMI_v2.10.md` e in `CHANGELOG.md`, nella cartella del programma.
 
 ## Novità della 1.00: dock rapido modello ed effort + menu unificato per ogni sistema
 Nella barra del compositore cambi **modello** ed **effort** in un clic senza aprire il menu; aprendo il menu

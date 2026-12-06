@@ -2,7 +2,7 @@
 
  *Read this in other languages: [English](README.en.md)*
 
-**Versione 2.00** (29 novembre 2026): **tutti i modelli in ONNX Runtime, senza PyTorch**, firme e targhe con rilevatori nuovi, Vault cifrato, aggiornamenti firmati, manifesti dei modelli (dettagli sotto). La 1.10 (25 novembre 2026) aveva introdotto: **motore di anonimizzazione potenziato con 3 ensemble ONNX locali** — Testo a 3 modelli paralleli (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* con **categorie personalizzate zero-shot**), OCR Ensemble (*PP-OCRv5 + PP-OCRv6*, fino al 100% dei PII su scansioni) e Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, con cross-redazione fuzzy dei PII parlati). Vedi [Novità della 1.10](#novità-della-110-motore-potenziato-con-3-ensemble-onnx--categorie-personalizzate-zero-shot) e il [CHANGELOG](CHANGELOG.md).
+**Versione 2.10** (6 dicembre 2026): **assistente interattivo «Occhialoni»** (aiuto contestuale con guide passo-passo «Mostrami come farlo» che saltano sui pulsanti reali) e **Knowledge Base offline/online riorganizzata in 14 capitoli e 5 aree**, integrata nella grafica dell'app con **ricerca istantanea e 8 filtri per area**. La **2.00** (29 novembre 2026) aveva introdotto: **tutti i modelli in ONNX Runtime, senza PyTorch**, firme e targhe con rilevatori nuovi, Vault cifrato, aggiornamenti firmati, manifesti dei modelli (dettagli sotto). La 1.10 (25 novembre 2026) aveva introdotto: **motore di anonimizzazione potenziato con 3 ensemble ONNX locali** — Testo a 3 modelli paralleli (*Privacy Filter ONNX Q4* ~645 MB RAM + *Italian NER XXL* + *GLiNER2-PII ONNX* con **categorie personalizzate zero-shot**), OCR Ensemble (*PP-OCRv5 + PP-OCRv6*, fino al 100% dei PII su scansioni) e Audio Ensemble (*NVIDIA Parakeet TDT 0.6B v3 + Whisper*, con cross-redazione fuzzy dei PII parlati). Vedi [Novità della 1.10](#novità-della-110-motore-potenziato-con-3-ensemble-onnx--categorie-personalizzate-zero-shot) e il [CHANGELOG](CHANGELOG.md).
 
 *<span style="color: #007bff; font-weight: bold;">Caso d'Uso 1</span>: Hai semplicemente un gran numero di documenti da anonimizzare sul tuo computer o server o NAS. Germano funziona in modalità standalone e restituisce i documenti anonimizzati; supporta molti formati ed è altamente configurabile. Tu semplicemente copi la cartella contenente i file dentro ad input e ricevi i file anonimizzati nella cartella output. Germano mantiene la struttura della directory e delle sottocartelle originali. Germano anonimizza testo, prompt e volti ed è compatibile con il GDPR; Germano è un'applicazione Windows locale e offline (non richiede accesso ad internet per funzionare).*
 
@@ -28,6 +28,11 @@ Germano si apre sulla scheda **Chatbot e Agenti AI**, dove parli con l'AI che pr
  **[SCARICA GERMANO AI STANDALONE](https://download.germano.ai)**
 
 ---
+
+## Novità della 2.10: Assistente interattivo «Occhialoni» e Knowledge Base integrata
+
+- **Assistente contestuale «Occhialoni» (Dashboard, Remote Control e Client):** si attiva automaticamente, propone domande sul contesto attuale e con **«Mostrami come farlo»** salta a destra e a sinistra vicino ai pulsanti veri guidandoti passo dopo passo (10 percorsi guidati), con link diretto alla Knowledge Base alla fine di ogni fumetto, pulsante **×** sempre presente e interruttore nelle Impostazioni (`enable_assistant`).
+- **Guida riorganizzata e integrata nell'app:** 14 capitoli in 5 aree (dall'avvio rapido alle API, FAQ in fondo), «In sintesi» in testa a ogni capitolo, ricerca istantanea con filtri per area, esempi lunghi e FAQ in riquadri apribili, pulsanti «Copia»; nella Dashboard e nel Remote Control ha la stessa grafica dell'app, aperta da sola (`GUIDA_OFFLINE.html`) ha un'intestazione compatta. Funziona senza Internet.
 
 ## Novità della 2.00: tutto in ONNX, firme e targhe rifatte, fiducia e manifesti
 
@@ -124,7 +129,7 @@ Germano diventa uno **strumento** per gli altri sistemi: Claude Desktop, Claude 
 - **Impostazioni › Integrazioni MCP e UTCP:** indirizzi e configurazioni da copiare, **Collega con 1 clic** ai client trovati sul PC (con copia di sicurezza del loro file), prova del flusso Ingresso → Uscita, token per la rete.
 - **Sicurezza:** se il motore non è pronto la richiesta è bloccata (mai dati in chiaro presentati come sicuri), il Vault non viene mai elencato e il ripristino riguarda solo le etichette presenti; dalla rete servono il token delle integrazioni o una sessione utente e il ripristino vale solo per i dati della propria anonimizzazione; i percorsi dei file sono limitati alle cartelle consentite.
 
-Dettagli, collaudi (anche con le SDK ufficiali MCP e UTCP) e limiti noti nel [CHANGELOG](CHANGELOG.md); manuale completo nella Guida, capitolo 11.
+Dettagli, collaudi (anche con le SDK ufficiali MCP e UTCP) e limiti noti nel [CHANGELOG](CHANGELOG.md); manuale completo nella Guida, capitolo 12.
 
 ---
 
@@ -307,7 +312,7 @@ GET  http://127.0.0.1:8181/openapi.json            # OpenAPI 3.1
 POST http://127.0.0.1:8181/api/v1/anonymize-text   # e anonymize-file, inspect-entities, leak-check,
                                                    # deanonymize-text, deanonymize-file, workflow-roundtrip
 ```
-Gli stessi 8 strumenti in MCP, UTCP, OpenAPI e REST: in ingresso anonimizzano, ispezionano e controllano le fughe, in uscita ripristinano i dati originali solo per le etichette presenti. Da questo computer non serve alcuna chiave; dalla rete (modalità Server) serve `Authorization: Bearer <token>` con il token di *Impostazioni › Integrazioni MCP e UTCP*. Esempi JSON-RPC, curl, n8n e Python nella Guida, capitolo 11.
+Gli stessi 8 strumenti in MCP, UTCP, OpenAPI e REST: in ingresso anonimizzano, ispezionano e controllano le fughe, in uscita ripristinano i dati originali solo per le etichette presenti. Da questo computer non serve alcuna chiave; dalla rete (modalità Server) serve `Authorization: Bearer <token>` con il token di *Impostazioni › Integrazioni MCP e UTCP*. Esempi JSON-RPC, curl, n8n e Python nella Guida, capitolo 12.
 
 ---
 

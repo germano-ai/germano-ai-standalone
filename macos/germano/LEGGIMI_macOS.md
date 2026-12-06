@@ -1,7 +1,7 @@
-# Germano AI 2.00 — Suite completa per macOS
+# Germano AI 2.10 — Suite completa per macOS
 
 ## Installazione
-Scarica **`germano-2.00.pkg`** da https://download.germano.ai/ (Mac con **Apple Silicon**, M1 o successivo, e
+Scarica **`germano-2.10.pkg`** da https://download.germano.ai/ (Mac con **Apple Silicon**, M1 o successivo, e
 **macOS 14 Sonoma** o successivo: la suite completa è collaudata e distribuita solo per Apple Silicon; i Mac Intel usano il client leggero) e fai
 doppio clic. Il pacchetto contiene tutto (programma, Python 3.11 con le librerie, gli 11 modelli IA locali (3 ensemble ONNX, visione e Sistema 2), llama.cpp per il
 Sistema 2 e 7-Zip per gli archivi) e non scarica nulla.
@@ -31,13 +31,17 @@ profilo PA). Di base l'accesso è libero; con la gestione utenti (Impostazioni �
 servono utente e password. Alla prima attivazione macOS può chiedere di consentire le connessioni in entrata a Python:
 rispondi **Consenti**.
 
+## Novità della 2.10: Assistente interattivo «Occhialoni» e Knowledge Base integrata
+- **Assistente «Occhialoni»** attivo automaticamente, chiudibile con ×, disattivabile da Impostazioni, con guide interattive «Mostrami come farlo» e link diretti alla Knowledge Base.
+- **Guida riorganizzata in 14 capitoli / 5 aree**, integrata nella grafica dell'app con ricerca istantanea offline e 8 filtri per area.
+
 ## Novità della 2.00: tutti i modelli in ONNX Runtime, senza PyTorch
 Testo a 3 modelli (Privacy Filter Q4 + Italian NER XXL + GLiNER2-PII), OCR a due lettori con verifica dei codici
 (PP-OCRv5 + PP-OCRv6), firme e targhe con rilevatori nuovi in unione, audio (Parakeet TDT v3 + Whisper), Sistema 2
 con Qwen3.5-0.8B Q6_K e decisioni ripetibili. Vault cifrato a riposo, aggiornamenti accettati solo se firmati,
 manifesti con licenza e impronta di ogni modello. La versione precedente non trovava le firme dei documenti reali:
 **ricontrolla i documenti con firme elaborati con la 1.10.** Tutti i dettagli, e le novità della 1.10, sono in
-`LEGGIMI_v2.00.md` e in `CHANGELOG.md`, nella cartella del programma.
+`LEGGIMI_v2.10.md` e in `CHANGELOG.md`, nella cartella del programma.
 
 ## Novità della 1.00: dock rapido modello ed effort + menu unificato per ogni sistema
 Nella barra del compositore cambi **modello** ed **effort** in un clic senza aprire il menu; aprendo il menu

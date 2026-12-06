@@ -10,6 +10,7 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/harness.css?v={{ version }}">
     <link rel="stylesheet" href="/static/style.css?v={{ version }}">
+<link rel="stylesheet" href="/static/assistant.css?v={{ version }}">
 </head>
 <body data-tab="harness">
 
@@ -450,6 +451,17 @@
                         <div>
                             <div class="restore-title" data-en="Tooltips">Suggerimenti (tooltips)</div>
                             <p class="restore-desc" data-en="Hovering over buttons, folders, fields and indicators displays a brief explanation. Enabled by default.">Passando il mouse su pulsanti, cartelle, campi e indicatori compare una breve spiegazione. Attivi per impostazione predefinita.</p>
+                        </div>
+                    </div>
+
+                    <div class="toggle-row toggle-row-assistant" id="assistantToggleRow">
+                        <label class="switch" for="enable_assistant">
+                            <input type="checkbox" id="enable_assistant" checked>
+                            <span class="switch-track"></span>
+                        </label>
+                        <div>
+                            <div class="restore-title" data-en="Interactive assistant (Glasses)">Assistente interattivo (Occhialoni)</div>
+                            <p class="restore-desc" data-en="Animated glasses that appear by themselves with a contextual question and, on «Show me how», jump next to the buttons to press and explain what to do, with a link to the Knowledge Base. Close it any time with the ×; saved immediately, also after restarts. Enabled by default.">Degli occhialoni animati che compaiono da soli con una domanda contestuale e, con «Mostrami come farlo», saltano accanto ai pulsanti da premere spiegando cosa fare, con un link alla Knowledge Base. Si chiudono in ogni momento con la ×; la scelta si salva subito e vale anche ai riavvii. Attivo per impostazione predefinita.</p>
                         </div>
                     </div>
 
@@ -1085,5 +1097,6 @@
     <script src="/static/harness.js?v={{ version }}"></script>
     <script src="/static/script.js?v={{ version }}"></script>
 <script src="/static/integrations.js?v={{ version }}"></script>
+<script src="/static/assistant.js?v={{ version }}"></script>
 </body>
 </html>

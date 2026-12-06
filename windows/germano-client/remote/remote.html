@@ -10,6 +10,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/static/harness.css?v={{ version }}">
 <link rel="stylesheet" href="/static/remote.css?v={{ version }}">
+<link rel="stylesheet" href="/static/assistant.css?v={{ version }}">
 </head>
 <body data-tab="harness">
 
@@ -168,6 +169,7 @@
                 <a href="#rcSecServer" class="rc-client-only" data-en="Server">Server</a>
                 <a href="#rcSecAddons" class="rc-client-only" data-en="Extensions &amp; plugins">Estensioni e plugin</a>
                 <a href="#rcSecUpdates" class="rc-client-only" data-en="Updates">Aggiornamenti</a>
+                <a href="#rcSecAssistant" data-en="Assistant">Assistente</a>
             </nav>
 
             <section class="rc-card" id="rcSecAi">
@@ -293,6 +295,13 @@
                 <label class="rc-check"><input type="checkbox" id="rcUpdAuto"><span data-en="Update automatically in the background (recommended)">Aggiorna automaticamente in background (consigliato)</span></label>
                 <label class="rc-check"><input type="checkbox" id="rcUpdCheckBox"><span data-en="Check for new versions when the system reports an Internet connection">Controlla le nuove versioni quando il sistema segnala una connessione a Internet</span></label>
             </section>
+
+            <!-- Assistente interattivo «Occhialoni» (static/assistant.js): preferenza di questo dispositivo -->
+            <section class="rc-card" id="rcSecAssistant">
+                <h2 data-en="Interactive assistant">Assistente interattivo</h2>
+                <label class="rc-check" id="rcAssistantRow"><input type="checkbox" id="rcAssistantToggle" checked><span data-en="&lt;strong&gt;Interactive assistant (Glasses)&lt;/strong&gt; — contextual help with «Show me how» guided tours"><strong>Assistente interattivo (Occhialoni)</strong> — aiuto contestuale con i tour guidati «Mostrami come farlo»</span></label>
+                <p class="rc-muted" data-en="Animated glasses that appear by themselves with a question about the screen you are on and jump next to the buttons to press, with a link to the Knowledge Base. Close them any time with the × (the glasses icon in the top bar calls them back). The choice is saved immediately on this device and stays after restarts.">Degli occhialoni animati che compaiono da soli con una domanda sulla schermata in cui ti trovi e saltano accanto ai pulsanti da premere, con un link alla Knowledge Base. Si chiudono in ogni momento con la × (l'icona degli occhialoni nella barra in alto li richiama). La scelta si salva subito su questo dispositivo e vale anche ai riavvii.</p>
+            </section>
           </div>
         </section>
 
@@ -305,5 +314,6 @@
 <div class="rc-toasts" id="rcToasts" aria-live="polite"></div>
 <script src="/static/harness.js?v={{ version }}"></script>
 <script src="/static/remote.js?v={{ version }}"></script>
+<script src="/static/assistant.js?v={{ version }}"></script>
 </body>
 </html>

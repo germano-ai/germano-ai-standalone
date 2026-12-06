@@ -519,8 +519,24 @@ function applySettingsToUi(cfg) {
     if ($('enable_system2')) $('enable_system2').checked = cfg.enable_system2 !== false;
     tooltipsEnabled = cfg.enable_tooltips !== false;
     Tips.setEnabled(tooltipsEnabled);
+    // assistente «Occhialoni» (static/assistant.js): la preferenza salvata nel server vince su quella del browser
+    if (window.GermanoAssistant) window.GermanoAssistant.applyPref(cfg.enable_assistant !== false, 'server');
     updatePresetButtons();
 }
+
+// Assistente «Occhialoni»: l'interruttore si salva subito (preferenza dell'interfaccia, valida anche con lock_settings).
+// Il salvataggio passa da qui per tenere allineata la versione delle impostazioni (settingsRev): altrimenti il
+// successivo «persistSettings» risponderebbe 409 come se un'altra finestra le avesse cambiate.
+window.GermanoAssistantHost = {
+    async persist(on) {
+        try {
+            const { ok, data } = await postJson('/api/settings', { enable_assistant: Boolean(on) });
+            if (ok && data && data.rev) settingsRev = data.rev;
+            if (ok && initialConfig) initialConfig.enable_assistant = Boolean(on);
+            return ok;
+        } catch (e) { return false; }
+    }
+};
 
 async function persistSettings(notify = true) {
     if (!settingsLoaded) {
@@ -1695,7 +1711,8 @@ const TIPS = [
     ['#authAddBtn', 'Aggiungi utente', 'Crea un utente (o cambia la password di uno esistente). La password è salvata solo come impronta PBKDF2-SHA256.'],
     ['[data-auth-pass]', 'Nuova password', 'Imposta una nuova password: le sessioni aperte di questo utente vengono chiuse.'],
     ['[data-auth-del]', 'Elimina utente', 'Elimina l\'utente e chiude le sue sessioni. Senza utenti l\'accesso dalla rete torna libero.'],
-    ['.toggle-row .switch', 'Suggerimenti', 'Attiva o disattiva queste spiegazioni al passaggio del mouse.'],
+    ['label.switch[for="enable_tooltips"]', 'Suggerimenti', 'Attiva o disattiva queste spiegazioni al passaggio del mouse.'],
+    ['label.switch[for="enable_assistant"]', 'Assistente Occhialoni', 'Attiva o disattiva l\'assistente animato con le domande contestuali e i tour guidati «Mostrami come farlo». Si salva subito.'],
     ['#btnSaveSettings', 'Applica', 'Applica subito la modalità scelta: l\'ascolto sulla rete si accende o si spegne senza riavviare Germano.'],
     ['#btnCancelSettings', 'Annulla modifiche', 'Rimette i valori attualmente in vigore.'],
     ['#btnCloseSettings', 'Chiudi', 'Conferma la modalità predefinita (Standalone) e chiude il benvenuto.'],
@@ -1800,7 +1817,8 @@ const TIPS_EN = {
     '#authAddBtn': ['Add user', 'Creates a user (or changes the password of an existing one). The password is stored only as a PBKDF2-SHA256 hash.'],
     '[data-auth-pass]': ['New password', 'Sets a new password: the open sessions of this user are closed.'],
     '[data-auth-del]': ['Delete user', 'Deletes the user and closes their sessions. Without users, network access is open again.'],
-    '.toggle-row .switch': ['Tooltips', 'Toggle hover tooltips across the entire interface.'],
+    'label.switch[for="enable_tooltips"]': ['Tooltips', 'Toggle hover tooltips across the entire interface.'],
+    'label.switch[for="enable_assistant"]': ['Glasses assistant', 'Turns on or off the animated assistant with contextual questions and «Show me how» guided tours. Saved immediately.'],
     '#btnSaveSettings': ['Apply', 'Immediately applies the chosen mode without restarting Germano.'],
     '#btnCancelSettings': ['Discard changes', 'Puts back the values currently in force.'],
     '#btnCloseSettings': ['Close', 'Confirms the default mode (Standalone) and closes the welcome.'],

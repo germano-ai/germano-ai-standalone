@@ -5,6 +5,18 @@
 Tutte le modifiche a questo progetto saranno documentate in questo file.
 Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it-IT/1.0.0/).
 
+## [2.10] - 2026-12-06
+
+### Aggiunto
+- **Assistente interattivo «Occhialoni» (`static/assistant.js`, `static/assistant.css`, Dashboard, Remote Control e Germano Client):** un paio di occhialoni animati propone un aiuto adatto alla scheda aperta e, con «Mostrami come farlo», salta a destra e a sinistra vicino ai pulsanti veri spiegando ogni passo (10 percorsi guidati), con un link «Approfondisci nella Knowledge Base» alla fine di ogni fumetto. Si chiude con la × sempre presente o con Esc, si riapre dall'icona in alto, si spegne con l'opzione `enable_assistant` (Impostazioni, `config.json`, `client_config.json`). Italiano e inglese, rispetta la riduzione del movimento, nessuna risorsa esterna.
+- **Ricerca nella Guida (`templates/guide.html`, `GUIDA_OFFLINE.html`):** barra di ricerca sempre visibile, istantanea e offline, senza accenti né maiuscole, a più parole con sinonimi e risultati ordinati, estratti evidenziati, conteggio, scorciatoie `/` e `Ctrl+K`, indirizzi `?q=` e `#ancora`. Capitolo 3 della Guida sull'assistente e sulla ricerca.
+
+### Cambiato
+- **Guida riorganizzata e integrata nella grafica dell'app (`templates/guide.html`, `GUIDA_OFFLINE.html`, guida online):** da 17 a 14 capitoli in 5 aree (Per iniziare, Uso quotidiano, Protezione e modelli, Rete e sviluppatori, Supporto) con la FAQ in fondo; «In sintesi» in ogni capitolo, indice laterale per aree con il capitolo in lettura evidenziato e i suoi sottotitoli, filtri per area anche nella ricerca, riquadri apribili per i payload lunghi e per le domande frequenti (aperti da soli quando un risultato o un'ancora li riguarda), pulsanti «Copia» funzionanti anche dalla rete locale e da `file://`, precedente/successivo, stampa con tutto aperto. Dentro la Dashboard e il Remote Control la guida usa i colori e i caratteri dell'app e non mostra la navbar del sito; aperta da sola ha un'intestazione compatta con IT/EN. Tutte le ancore usate dall'assistente e i vecchi indirizzi (`#cartelle`, `#setup-editor`, `#developer-guide`…) continuano a funzionare. Corretti nel testo: Vault cifrato a riposo (non «in chiaro»), firma Ed25519 degli aggiornamenti, 11 modelli inclusi.
+
+### Verificato
+- Suite end-to-end `test_turno43.py` (API + Edge headless CDP su Dashboard, Remote Control, Germano Client, `/guide`, `GUIDA_OFFLINE.html` via `file://` e sito online desktop/mobile): `347/347` controlli superati, `0` errori console JS, `49/49` ancore preservate.
+
 ## [2.00] - 2026-11-29
 
 ### Cambiato

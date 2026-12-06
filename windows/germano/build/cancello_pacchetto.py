@@ -41,12 +41,14 @@ SUITE_ENTRY = ("server.py", "daemon.py", "germano_desktop.py", "VERSION", "confi
                "germano/engine.py", "germano/engine_onnx.py", "germano/system2_resolver.py", "germano/speech.py",
                "germano/speech_worker.py", "germano/formats/audio.py", "germano/formats/archive.py",
                "templates/index.html", "templates/guide.html", "static/script.js", "GUIDA_OFFLINE.html",
+               "static/assistant.js", "static/assistant.css",
                "addons/chrome-extension/manifest.json", "addons/office/manifest-word.xml",
                "addons/office/manifest-excel.xml", "addons/office/manifest-powerpoint.xml",
                "addons/office/taskpane.html")
 CLIENT_REQUIRED = ("germano_desktop.py", "client.py", "client_ui.py", "client_updater.py", "discovery.py", "ai_detect.py",
                    "ed25519.py", "update_keys.py", "addons_manager.py", "VERSION", "GUIDA_OFFLINE.html",
-                   "remote/remote.html", "addons/chrome-extension/manifest.json", "addons/office/manifest-word.xml",
+                   "remote/remote.html", "remote/assistant.js", "remote/assistant.css",
+                   "addons/chrome-extension/manifest.json", "addons/office/manifest-word.xml",
                    "addons/office/manifest-excel.xml", "addons/office/manifest-powerpoint.xml",
                    "addons/office/taskpane.html")
 WEB_EXTRA = ("__init__", "security")       # moduli di germano/web/ che non sono gruppi di rotte (non stanno in ORDER)

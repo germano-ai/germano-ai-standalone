@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Releases up to 0.50-alpha are documented in Italian only, in [CHANGELOG.md](CHANGELOG.md).
 
+## [2.10] - 2026-12-06
+
+### Added
+- **«Glasses» interactive assistant (`static/assistant.js`, `static/assistant.css`, Dashboard, Remote Control and Germano Client):** a pair of animated glasses offers help suited to the open tab and, with «Show me how», jumps right and left next to the real buttons explaining each step (10 guided tours), with a «Learn more in the Knowledge Base» link at the end of every bubble. Close it with the always-present × or Esc, reopen it from the top icon, turn it off with the `enable_assistant` option (Settings, `config.json`, `client_config.json`). Italian and English, honours reduced motion, no external resources.
+- **Guide search (`templates/guide.html`, `GUIDA_OFFLINE.html`):** an always-visible, instant, offline search bar, accent- and case-insensitive, multi-word with synonyms and ranked results, highlighted excerpts, a result count, `/` and `Ctrl+K` shortcuts, `?q=` and `#anchor` addresses. Chapter 3 of the Guide covers the assistant and the search.
+
+### Changed
+- **Guide reorganized and built into the app's look (`templates/guide.html`, `GUIDA_OFFLINE.html`, online guide):** from 17 to 14 chapters in 5 areas (Getting started, Everyday use, Protection & models, Network & developers, Support) with the FAQ at the end; an «At a glance» box in every chapter, a side index grouped by area that highlights the chapter being read and shows its subheadings, area filters also in the search, expandable boxes for long payloads and for the FAQ (opened by themselves when a result or an anchor points inside), «Copy» buttons that also work from the local network and from `file://`, previous/next, printing with everything open. Inside the Dashboard and the Remote Control the guide uses the app's colors and fonts and shows no website navbar; opened on its own it has a compact header with IT/EN. Every anchor used by the assistant and the old addresses (`#cartelle`, `#setup-editor`, `#developer-guide`…) keep working. Fixed in the text: Vault encrypted at rest (not «in clear text»), Ed25519 signature of the updates, 11 bundled models.
+
+### Verified
+- End-to-end `test_turno43.py` suite (API + headless Edge CDP across Dashboard, Remote Control, Germano Client, `/guide`, `GUIDA_OFFLINE.html` over `file://` and online docs desktop/mobile): `347/347` checks passed, `0` JS console errors, `49/49` anchors preserved.
+
 ## [2.00] - 2026-11-29
 
 ### Changed

@@ -39,11 +39,10 @@ DOWNLOAD_BASE = "https://download.germano.ai/"
 FILES = {"windows": "windows/germano-{v}.exe", "macos": "macos/germano-{v}.pkg", "linux": "linux/germano-{v}.deb",
          "windows-client": "windows/germano-client-{v}.exe", "macos-client": "macos/germano-client-{v}.pkg",
          "linux-client": "linux/germano-client-{v}.deb"}
-NOTES = ("Germano AI v{v} - Tutti i modelli in ONNX Runtime, senza PyTorch: testo a 3 modelli (Privacy Filter Q4 + "
-         "Italian NER XXL + GLiNER2-PII), OCR a due lettori con verifica dei codici (PP-OCRv5 + PP-OCRv6), firme e targhe "
-         "con rilevatori nuovi in unione, audio (Parakeet TDT v3 + Whisper), Sistema 2 con Qwen3.5-0.8B Q6_K e decisioni "
-         "ripetibili. Vault cifrato a riposo, aggiornamenti firmati, manifesti con licenza e impronta di ogni modello, "
-         "firewall aperto solo in modalita' Server")
+NOTES = ("Germano AI v{v} - Assistente interattivo «Occhialoni» con guide passo-passo «Mostrami come farlo» e link "
+         "alla Knowledge Base; documentazione offline integrata nella grafica dell'app e guida online riorganizzate in "
+         "14 capitoli e 5 aree con ricerca istantanea e 8 filtri; estensione Chrome (Google Workspace + Web) e plugin "
+         "Word/Excel/PowerPoint; 100% ONNX Runtime senza PyTorch, Vault cifrato DPAPI e aggiornamenti firmati Ed25519")
 SFX_MAGIC = b"GERMANO.SFX.0001"
 SFX_TRAILER = struct.Struct("<16sQQQQ")
 WINDOWS_EXE_MAX = 4 * 1024 ** 3 - 1          # Windows non avvia eseguibili da 4 GB in su

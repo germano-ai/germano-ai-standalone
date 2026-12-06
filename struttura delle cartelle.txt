@@ -3,13 +3,13 @@ GERMANO AI — STRUTTURA DELLE CARTELLE PER OGNI RELEASE (v0.60+)
 ================================================================================
 
 Questa è la struttura ufficiale e tassativa adottata dalla release 0.60 e da tutte
-le release successive di Germano AI. Release corrente: 2.00 (29 novembre 2026).
+le release successive di Germano AI. Release corrente: 2.10 (6 dicembre 2026).
 
 --------------------------------------------------------------------------------
 ALBERATURA DELLE CARTELLE
 --------------------------------------------------------------------------------
 
-germano.ai-2.00/
+germano.ai-2.10/
 ├── sorgenti/
 │   ├── macos/
 │   │   ├── germano/
@@ -29,14 +29,14 @@ germano.ai-2.00/
     ├── version.json
     ├── version.json.sig
     ├── macos/
-    │   ├── germano-2.00.pkg
-    │   └── germano-client-2.00.pkg
+    │   ├── germano-2.10.pkg
+    │   └── germano-client-2.10.pkg
     ├── linux/
-    │   ├── germano-2.00.deb
-    │   └── germano-client-2.00.deb
+    │   ├── germano-2.10.deb
+    │   └── germano-client-2.10.deb
     └── windows/
-        ├── germano-2.00.exe
-        └── germano-client-2.00.exe
+        ├── germano-2.10.exe
+        └── germano-client-2.10.exe
 
 
 --------------------------------------------------------------------------------
@@ -112,25 +112,25 @@ DESCRIZIONE DETTAGLIATA DELLE CARTELLE E REGOLE DI DISTRIBUZIONE
    - Regola fondamentale: Zero dipendenze da Internet all'installazione. L'applicazione
      deve funzionare al primo colpo anche su sistemi operativi appena installati ("vanilla"):
      * Windows (Windows 10/11, Windows Server 2019+):
-       - releases/windows/germano-2.00.exe
+       - releases/windows/germano-2.10.exe
          Installer unico autoestraente della suite completa. Si installa per
          l'utente corrente (%LOCALAPPDATA%\Programs\Germano AI) senza chiedere i
          permessi di amministratore (dalla 2.00 le regole del firewall nascono
          solo quando si accende la modalità Server), crea i collegamenti e le cartelle di lavoro
          in Documenti\Germano AI. Deve restare sotto i 4 GB (limite di Windows).
-       - releases/windows/germano-client-2.00.exe
+       - releases/windows/germano-client-2.10.exe
          Installer unico del client leggero (~22 MB, senza modelli, nessun UAC).
      * Linux (Ubuntu 26.04 / Debian):
-       - releases/linux/germano-2.00.deb
+       - releases/linux/germano-2.10.deb
          Pacchetto nativo Debian/Ubuntu autosufficiente in /opt/germano, con la
          voce di menu e il comando germano-ai.
-       - releases/linux/germano-client-2.00.deb
+       - releases/linux/germano-client-2.10.deb
          Pacchetto nativo Debian/Ubuntu per il client leggero.
      * macOS (Apple Silicon per la suite, Apple Silicon e Intel per il client):
-       - releases/macos/germano-2.00.pkg
+       - releases/macos/germano-2.10.pkg
          Pacchetto nativo macOS (.pkg). «Installa solo per me» mette Germano.app in
          ~/Applications senza password di amministratore.
-       - releases/macos/germano-client-2.00.pkg
+       - releases/macos/germano-client-2.10.pkg
          Pacchetto nativo macOS per il client leggero.
 
 --------------------------------------------------------------------------------

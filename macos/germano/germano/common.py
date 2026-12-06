@@ -220,6 +220,9 @@ SETTINGS = (
     Setting("instance_id", "token", "", max_len=64, affects_output=False, group="rete"),
     Setting("instance_host", "str", "", max_len=128, affects_output=False, group="rete"),
     Setting("enable_tooltips", "bool", True, affects_output=False, unlocked=True, group="interfaccia"),
+    # 2.00 (turno 42): assistente interattivo «Occhialoni» (aiuto contestuale e tour guidati); attivo di default
+    Setting("enable_assistant", "bool", True, affects_output=False, unlocked=True, group="interfaccia",
+            label="Assistente interattivo (Occhialoni)"),
     # --- Prestazioni (v0.60): 0 = automatico (processori disponibili, uno lasciato libero da 3 in su, massimo 16) ---
     Setting("cpu_threads", "int", 0, lo=0, hi=256, affects_output=False, restart=True, group="prestazioni"),
     # --- Sistema 2: i casi dubbi del Sistema 1 si decidono nel contesto con un modello linguistico locale (llama.cpp,

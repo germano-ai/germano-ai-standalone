@@ -22,6 +22,7 @@ def _mode_state():
         "first_run_done": bool(cfg.get("first_run_done")),
         "locked": bool(cfg.get("lock_settings")),
         "enable_tooltips": cfg.get("enable_tooltips", True),
+        "enable_assistant": cfg.get("enable_assistant", True),
         "server": {
             "enabled": srv, "listening": LIVE.LAN_MODE, "host": LAN_HOST, "port": PORT,
             "ips": gdiscovery.local_ipv4_addresses() if srv else [],
@@ -52,8 +53,9 @@ def api_mode():
         return jsonify({"status": "error", "message": _L("Modalita' operativa non valida.",
                                                          "Invalid operating mode.")}), 400
     updates = {"first_run_done": True}
-    if "enable_tooltips" in data:
-        updates["enable_tooltips"] = data["enable_tooltips"]
+    for pref in ("enable_tooltips", "enable_assistant"):   # preferenze dell'interfaccia (unlocked)
+        if pref in data:
+            updates[pref] = data[pref]
     if cfg.get("lock_settings") and (
             mode != (cfg.get("operating_mode") or "standalone")
             or any(k in data for k in ("remote_server", "remote_token", "remote_user", "remote_password",

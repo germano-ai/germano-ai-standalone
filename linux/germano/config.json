@@ -27,6 +27,7 @@
     "instance_id": "",
     "instance_host": "",
     "enable_tooltips": true,
+    "enable_assistant": true,
     "enable_model_velvet": true,
     "enable_model_italian_ner": true,
     "enable_ocr": true,

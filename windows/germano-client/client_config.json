@@ -1,5 +1,6 @@
 {
   "server_url": "",
   "token": "",
-  "discovery_port": 8182
+  "discovery_port": 8182,
+  "enable_assistant": true
 }
