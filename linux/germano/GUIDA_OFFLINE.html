@@ -13,7 +13,7 @@
     if (e) d.className += ' kb-embedded'; })();
 </script>
 <style>
-/* Germano AI 2.10 - Knowledge Base (turno 43): stessa grafica dell'app (harness.css / style.css), nessuna risorsa esterna. */
+/* Germano AI 2.10 - Knowledge Base: stessa grafica dell'app (harness.css / style.css), nessuna risorsa esterna. */
 :root {
     --kb-bg: #0b0f19;
     --kb-surface: #0f172a;
@@ -127,15 +127,18 @@ body[data-lang="it"] .lang-en, body[data-lang="en"] .lang-it { display: none !im
 .kb-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 8px 12px; }
 .kb-side-title { font: 700 11px var(--kb-font); letter-spacing: 0.09em; text-transform: uppercase; color: var(--kb-faint); }
 .kb-side-close { display: none; }
+.kb-toc-filter-bar { display: none; }
 .kb-toc-group { margin-top: 14px; }
 .kb-toc-group:first-child { margin-top: 0; }
 .kb-toc-group-title { display: flex; align-items: center; gap: 8px; padding: 4px 10px 6px; font: 700 11px var(--kb-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--kb-faint); }
 .kb-toc-group-title .kb-ico { width: 14px; height: 14px; color: var(--kb-accent-2); }
+.kb-toc-row { display: flex; align-items: center; gap: 4px; }
 .sidebar-link {
-    display: flex; align-items: flex-start; gap: 9px; width: 100%;
+    display: flex; align-items: flex-start; gap: 9px; flex: 1; min-width: 0;
     padding: 7px 10px; border: 1px solid transparent; border-radius: 9px;
     color: var(--kb-muted); font: 600 13px/1.35 var(--kb-font); text-decoration: none;
 }
+.kb-toc-expand { display: none; }
 .sidebar-link .kb-num { flex: none; min-width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: 6px; background: rgba(148, 163, 184, 0.1); color: var(--kb-faint); font: 700 11px var(--kb-mono); }
 .sidebar-link:hover { color: var(--kb-text); background: rgba(148, 163, 184, 0.08); }
 .sidebar-link.active { color: #f8fafc; background: var(--kb-accent-soft); border-color: var(--kb-accent-border); }
@@ -330,27 +333,92 @@ details.kb-faq > summary .kb-chev { margin-top: 4px; }
 
 /* ------------------------------------------------------------------ schermi stretti: l'indice diventa un pannello */
 @media (max-width: 900px) {
-    :root { --kb-sticky-h: 104px; }
+    :root { --kb-sticky-h: 108px; }
+    html.kb-toc-open, body.kb-toc-open { overflow: hidden !important; overscroll-behavior: none; }
     .kb-shell { display: block; }
-    .sidebar { position: fixed; z-index: 90; left: 0; top: 0; bottom: 0; width: min(300px, 86vw); height: 100%; transform: translateX(-104%); transition: transform 0.22s var(--kb-ease); box-shadow: var(--kb-shadow); }
-    .kb-toc-open .sidebar { transform: none; }
-    .kb-toc-open .kb-scrim { display: block; position: fixed; inset: 0; z-index: 80; background: rgba(2, 6, 15, 0.6); }
-    .kb-side-close { display: inline-flex; }
-    .kb-toc-toggle { display: inline-flex; }
-    .kb-hero { padding: 18px 16px 4px; }
+    .sidebar {
+        position: fixed; z-index: 20010; left: 0; top: 0; bottom: 0;
+        width: min(320px, 88vw); height: 100vh; height: 100dvh; max-height: 100dvh;
+        padding: 0 12px calc(96px + env(safe-area-inset-bottom, 0px));
+        background: #0b1120;
+        transform: translateX(-105%); visibility: hidden;
+        transition: transform 0.24s var(--kb-ease), visibility 0.24s;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.78);
+        overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+    }
+    .kb-toc-open .sidebar { transform: translateX(0); visibility: visible; }
+    .kb-toc-open .kb-scrim {
+        display: block; position: fixed; inset: 0; z-index: 20000;
+        background: rgba(2, 6, 15, 0.72);
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        touch-action: none;
+    }
+    .kb-side-head {
+        position: sticky; top: 0; z-index: 5;
+        margin: 0 -12px 10px; padding: 14px 12px 12px 16px;
+        background: #0b1120; border-bottom: 1px solid var(--kb-line-soft);
+    }
+    .kb-side-close {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 36px; height: 36px; padding: 0; flex: none;
+    }
+    /* Su mobile l'Indice mostra SEMPRE tutti i 14 capitoli in 5 aree, anche con filtro pill attivo */
+    .kb-toc-chapter.kb-filtered-out, .kb-toc-group.kb-filtered-out { display: block !important; }
+    .kb-toc-filter-bar:not([hidden]) {
+        position: sticky; top: 62px; z-index: 4;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin: 0 0 10px; padding: 8px 10px; border-radius: 9px;
+        border: 1px solid var(--kb-accent-border); background: #101d36;
+        color: var(--kb-text); font-size: 12px; font-weight: 600;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+    .kb-toc-filter-reset { height: 26px; padding: 0 9px; font-size: 11.5px; }
+    /* Su mobile i sottotitoli partono chiusi per lasciare visibili tutti i capitoli; si aprono toccando la freccina */
+    .kb-toc-chapter.is-open .kb-toc-sub { display: none; }
+    .kb-toc-chapter.is-sub-open .kb-toc-sub { display: block; }
+    .kb-toc-expand {
+        display: inline-flex; align-items: center; justify-content: center; flex: none;
+        width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px;
+        background: transparent; color: var(--kb-faint); cursor: pointer;
+    }
+    .kb-toc-expand:hover, .kb-toc-expand:active { background: rgba(148, 163, 184, 0.12); color: var(--kb-head); }
+    .kb-toc-expand .kb-ico { width: 15px; height: 15px; transition: transform 0.18s var(--kb-ease); }
+    .kb-toc-chapter.is-sub-open .kb-toc-expand .kb-ico { transform: rotate(90deg); color: var(--kb-accent); }
+    .sidebar-link { padding: 9px 10px; font-size: 13.5px; }
+    .kb-toc-sub a { padding: 7px 10px; font-size: 13px; }
+    .kb-toc-toggle { display: inline-flex; height: 42px; padding: 0 12px; flex: none; }
+    .kb-hero { padding: 14px 14px 4px; }
     .kb-hero h1 { font-size: 21px; }
-    .kb-search-inner { padding: 10px 14px 8px; }
-    .kb-search-panel { left: 10px; right: 10px; top: 54px; }
+    .kb-hero p { font-size: 13.5px; }
+    .kb-search-inner { padding: 10px 12px 8px; }
+    .kb-search-panel {
+        left: 10px; right: 10px; top: 56px;
+        max-height: calc(100dvh - 135px);
+        overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    }
     .kb-search-kbd { display: none; }
-    .content { padding: 6px 16px 30px; }
-    .kb-foot { padding: 16px; }
-    .section-title { font-size: 20.5px; }
+    .content { padding: 6px 14px 30px; }
+    .doc-section { padding: 22px 0 8px; }
+    .kb-summary { padding: 12px 14px 10px; }
+    .callout { padding: 11px 12px; gap: 10px; }
+    .kb-foot { padding: 16px 14px 28px; }
+    .section-title { font-size: 20px; }
+    .content h3.sub-title { font-size: 16.5px; }
     .kb-brand-sub, .kb-brand-extra { display: none; }
     .kb-top-actions .kb-btn-label { display: none; }
     .kb-pager { grid-template-columns: 1fr; }
-    .kb-pager .kb-next { grid-column: 1; }
-    .kb-faq-body { padding-left: 16px; }
+    .kb-pager .kb-next { grid-column: 1; text-align: left; align-items: flex-start; }
+    .kb-faq-body { padding: 0 12px 6px 14px; }
     .kb-embedded .kb-to-top { left: 14px; }
+    body.kb-toc-open #floating-forum-widget, body.kb-toc-open .kb-to-top { opacity: 0 !important; pointer-events: none !important; }
+}
+@media (max-width: 480px) {
+    .kb-topbar { padding: 0 10px; gap: 8px; }
+    .kb-toc-toggle { padding: 0 10px; font-size: 12.5px; }
+    .kb-search-input { font-size: 13.5px; }
+    .step-grid { grid-template-columns: 1fr; }
+    .content pre { font-size: 12px; padding: 11px 12px; }
+    .folder-tree { font-size: 12px; padding: 11px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .kb-flash { animation: none; background-color: rgba(56, 189, 248, 0.16); }
@@ -376,12 +444,13 @@ details.kb-faq > summary .kb-chev { margin-top: 4px; }
 <div class="kb-shell">
 <aside class="sidebar" id="sidebar" aria-label="Indice / Contents">
 <div class="kb-side-head"><span class="kb-side-title lang-it">Indice dei capitoli</span><span class="kb-side-title lang-en">Chapters</span><button type="button" class="kb-btn kb-side-close" data-kb-toc="close" data-kb-ui="closeToc" data-kb-ui-attr="aria-label" aria-label="Chiudi l’indice"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-x"/></svg></button></div>
+<div class="kb-toc-filter-bar" id="kb-toc-filter-bar" hidden><span id="kb-toc-filter-label"></span><button type="button" class="kb-btn kb-toc-filter-reset" id="kb-toc-filter-reset" data-kb-ui="showAll">Mostra tutti</button></div>
 <nav class="sidebar-nav" id="sidebar-nav">
-<div class="kb-toc-group" data-group="start"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-rocket"/></svg><span class="lang-it">Per iniziare</span><span class="lang-en">Getting started</span></div><div class="kb-toc-chapter" data-chapter="introduzione"><a class="sidebar-link" href="#introduzione"><span class="kb-num">1</span><span class="lang-it">Panoramica e modalità operativa</span><span class="lang-en">Overview & operating modes</span></a><div class="kb-toc-sub"><a class="lang-it" href="#kb-modalita-operativa">Modalità operativa: Standalone, Server, Client</a><a class="lang-it" href="#introduzione-2">Sistemi supportati: Windows 10/11, Windows Server e macchine virtuali</a><a class="lang-en" href="#kb-modalita-operativa-en">Operating mode: Standalone, Server, Client</a><a class="lang-en" href="#introduzione-2-en">Supported systems: Windows 10/11, Windows Server and virtual machines</a></div></div><div class="kb-toc-chapter" data-chapter="modalita-semplice"><a class="sidebar-link" href="#modalita-semplice"><span class="kb-num">2</span><span class="lang-it">Chatbot, Agenti AI e Glass Window</span><span class="lang-en">Chatbot, AI Agents & Glass Window</span></a><div class="kb-toc-sub"><a class="lang-it" href="#kb-chatbot">Chatbot e Agenti AI, passo per passo</a><a class="lang-it" href="#kb-selettore-modello">Il selettore del modello (in basso a destra)</a><a class="lang-it" href="#modalita-semplice-3">Il selettore dei parametri del modello</a><a class="lang-it" href="#modalita-semplice-4">Assistente di configurazione delle AI</a><a class="lang-it" href="#modalita-semplice-5">Risposte, conversazioni e strumenti</a><a class="lang-it" href="#kb-glass-window">Glass Window: tutto ciò che arriva al modello, in tempo reale</a><a class="lang-en" href="#kb-chatbot-en">Chatbot &amp; AI Agents, step by step</a><a class="lang-en" href="#kb-selettore-modello-en">The model picker (bottom right)</a><a class="lang-en" href="#modalita-semplice-3-en">The model parameters selector</a><a class="lang-en" href="#modalita-semplice-4-en">AI configuration assistant</a><a class="lang-en" href="#modalita-semplice-5-en">Answers, conversations and tools</a><a class="lang-en" href="#kb-glass-window-en">Glass Window: everything that reaches the model, in real time</a></div></div><div class="kb-toc-chapter" data-chapter="assistente-kb"><a class="sidebar-link" href="#assistente-kb"><span class="kb-num">3</span><span class="lang-it">Assistente Occhialoni e ricerca</span><span class="lang-en">Glasses assistant & search</span></a><div class="kb-toc-sub"><a class="lang-it" href="#kb-assistente">Come funziona l&#x27;assistente</a><a class="lang-it" href="#kb-ricerca">Ricerca nella Knowledge Base</a><a class="lang-en" href="#kb-assistente-en">How the assistant works</a><a class="lang-en" href="#kb-ricerca-en">Knowledge Base search</a></div></div></div>
-<div class="kb-toc-group" data-group="daily"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-folder"/></svg><span class="lang-it">Uso quotidiano</span><span class="lang-en">Everyday use</span></div><div class="kb-toc-chapter" data-chapter="sanitizzazione"><a class="sidebar-link" href="#sanitizzazione"><span class="kb-num">4</span><span class="lang-it">Sanitizzazione, cartelle e Vault</span><span class="lang-en">Sanitization, folders & Vault</span></a><div class="kb-toc-sub"><a class="lang-it" href="#kb-sanitizzazione-file">Sanitizzazione Manuale &amp; Vault: il lavoro in blocco sui file</a><a class="lang-it" href="#kb-sanitizzazione-testo">Sanitizzazione manuale di un testo e Vault</a><a class="lang-it" href="#sanitizzazione-3">Le 5 cartelle di lavoro</a><a class="lang-it" href="#sanitizzazione-4">Il ripristino automatico dei dati veri</a><a class="lang-it" href="#sanitizzazione-5">Come Funziona il Ciclo Completo in 3 Semplici Passaggi:</a><a class="lang-it" href="#kb-vault">Gestione del Vault delle Corrispondenze</a><a class="lang-en" href="#kb-sanitizzazione-file-en">Manual Sanitization &amp; Vault: batch work on files</a><a class="lang-en" href="#kb-sanitizzazione-testo-en">Manual text sanitization and Vault</a><a class="lang-en" href="#sanitizzazione-3-en">The 5 working folders</a><a class="lang-en" href="#sanitizzazione-4-en">Automatic restore of the real data</a><a class="lang-en" href="#sanitizzazione-5-en">The Complete 3-Step Lifecycle:</a><a class="lang-en" href="#kb-vault-en">Vault Memory Management</a></div></div><div class="kb-toc-chapter" data-chapter="formati"><a class="sidebar-link" href="#formati"><span class="kb-num">5</span><span class="lang-it">Formati di file supportati</span><span class="lang-en">Supported file formats</span></a><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="estensioni-office-chrome"><a class="sidebar-link" href="#estensioni-office-chrome"><span class="kb-num">6</span><span class="lang-it">Estensione Chrome e plugin Office</span><span class="lang-en">Chrome extension & Office plugins</span></a><div class="kb-toc-sub"><a class="lang-it" href="#estensioni-office-chrome-1">6.1 Pulsante «Anonimizza tutto» e rotellina categorie ⚙️</a><a class="lang-it" href="#kb-estensioni-installare">6.2 Come installarli (Suite e Germano Client)</a><a class="lang-it" href="#estensioni-office-chrome-3">6.3 Sicurezza e funzionamento locale</a><a class="lang-en" href="#estensioni-office-chrome-1-en">6.1 «Anonymize all» button &amp; configurable category gear ⚙️</a><a class="lang-en" href="#kb-estensioni-installare-en">6.2 How to install them (Suite &amp; Germano Client)</a><a class="lang-en" href="#estensioni-office-chrome-3-en">6.3 Security &amp; local architecture</a></div></div></div>
-<div class="kb-toc-group" data-group="privacy"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-shield"/></svg><span class="lang-it">Protezione, modelli e configurazione</span><span class="lang-en">Protection, models & configuration</span></div><div class="kb-toc-chapter" data-chapter="categorie"><a class="sidebar-link" href="#categorie"><span class="kb-num">7</span><span class="lang-it">Profili PA/PD e 19 categorie</span><span class="lang-en">PA/PD profiles & 19 categories</span></a><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="modelli-ia"><a class="sidebar-link" href="#modelli-ia"><span class="kb-num">8</span><span class="lang-it">11 modelli AI locali e RegEx</span><span class="lang-en">11 local AI models & RegEx</span></a><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="impostazioni"><a class="sidebar-link" href="#impostazioni"><span class="kb-num">9</span><span class="lang-it">Impostazioni, hardware e soglia</span><span class="lang-en">Settings, hardware & threshold</span></a><div class="kb-toc-sub"><a class="lang-it" href="#impostazioni-1">Impostazioni e controlli dettagliati</a><a class="lang-it" href="#kb-sezioni-impostazioni">Le sezioni delle Impostazioni</a><a class="lang-it" href="#impostazioni-3">Soglia AI, hardware e prestazioni</a><a class="lang-it" href="#kb-soglia">Soglia di Confidenza IA (Cursore di Sicurezza)</a><a class="lang-it" href="#impostazioni-5">Accelerazione Hardware</a><a class="lang-it" href="#impostazioni-6">Memoria RAM e Precisione del Modello</a><a class="lang-it" href="#impostazioni-7">Processori, thread e macchine virtuali</a><a class="lang-it" href="#impostazioni-8">Prestazioni e lavoro in parallelo</a><a class="lang-it" href="#impostazioni-9">Interfaccia bilingue (italiano/inglese)</a><a class="lang-en" href="#impostazioni-1-en">Settings &amp; detailed controls</a><a class="lang-en" href="#kb-sezioni-impostazioni-en">The Settings sections</a><a class="lang-en" href="#impostazioni-3-en">AI threshold, hardware &amp; performance</a><a class="lang-en" href="#kb-soglia-en">AI Confidence Threshold (Safety Slider)</a><a class="lang-en" href="#impostazioni-5-en">Hardware Acceleration Modes</a><a class="lang-en" href="#impostazioni-6-en">RAM and Model Precision</a><a class="lang-en" href="#impostazioni-7-en">Processors, threads and virtual machines</a><a class="lang-en" href="#impostazioni-8-en">Performance and parallel processing</a><a class="lang-en" href="#impostazioni-9-en">Bilingual interface (Italian/English)</a></div></div></div>
-<div class="kb-toc-group" data-group="dev"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-network"/></svg><span class="lang-it">Rete, sviluppatori e integrazioni</span><span class="lang-en">Network, developers & integrations</span></div><div class="kb-toc-chapter" data-chapter="rete-locale"><a class="sidebar-link" href="#rete-locale"><span class="kb-num">10</span><span class="lang-it">Server, Client, Remote e utenti</span><span class="lang-en">Server, Client, Remote & users</span></a><div class="kb-toc-sub"><a class="lang-it" href="#kb-remote-client">Web Remote Control e Germano Client: la stessa interfaccia su ogni dispositivo</a><a class="lang-it" href="#rete-locale-2">Germano Client: usare le AI del Server dai PC della rete</a><a class="lang-it" href="#rete-locale-3">Il Server espone le proprie AI ai client</a><a class="lang-it" href="#rete-locale-4">A prova di errore</a><a class="lang-it" href="#rete-locale-5">Gestione utenti</a><a class="lang-it" href="#rete-locale-6">Sicurezza dell&#x27;accesso dalla rete</a><a class="lang-it" href="#rete-locale-7">Germano Server senza finestra (Windows Server, macchine virtuali, avvio automatico)</a><a class="lang-it" href="#rete-locale-8">Rete e firewall su Windows Server e nelle macchine virtuali</a><a class="lang-en" href="#kb-remote-client-en">Web Remote Control and Germano Client: the same interface on every device</a><a class="lang-en" href="#rete-locale-2-en">Germano Client: use the Server&#x27;s AIs from the network PCs</a><a class="lang-en" href="#rete-locale-3-en">The Server exposes its AIs to the clients</a><a class="lang-en" href="#rete-locale-4-en">Fail-safe</a><a class="lang-en" href="#rete-locale-5-en">User management</a><a class="lang-en" href="#rete-locale-6-en">Network access security</a><a class="lang-en" href="#rete-locale-7-en">Germano Server without a window (Windows Server, virtual machines, automatic start)</a><a class="lang-en" href="#rete-locale-8-en">Network and firewall on Windows Server and in virtual machines</a></div></div><div class="kb-toc-chapter" data-chapter="proxy-agenti"><a class="sidebar-link" href="#proxy-agenti"><span class="kb-num">11</span><span class="lang-it">Proxy trasparente per AI e CLI</span><span class="lang-en">Transparent proxy for AIs & CLIs</span></a><div class="kb-toc-sub"><a class="lang-it" href="#proxy-agenti-1">Supporto Streaming SSE con `StreamTagBuffer`</a><a class="lang-it" href="#proxy-agenti-2">Supporto Chiamate Funzione &amp; Scrittura File (`tool_calls`)</a><a class="lang-it" href="#proxy-agenti-3">Cosa viene anonimizzato e cosa viene bloccato</a><a class="lang-en" href="#proxy-agenti-1-en">SSE Streaming via `StreamTagBuffer`</a><a class="lang-en" href="#proxy-agenti-2-en">Native Tool Calls &amp; File Editing (`tool_calls`)</a><a class="lang-en" href="#proxy-agenti-3-en">What is anonymized and what is blocked</a></div></div><div class="kb-toc-chapter" data-chapter="integrazioni-mcp-utcp"><a class="sidebar-link" href="#integrazioni-mcp-utcp"><span class="kb-num">12</span><span class="lang-it">MCP, UTCP ed editor/IDE</span><span class="lang-en">MCP, UTCP & editors/IDEs</span></a><div class="kb-toc-sub"><a class="lang-it" href="#integrazioni-mcp-utcp-1">12.1 Il flusso in ingresso e in uscita</a><a class="lang-it" href="#integrazioni-mcp-utcp-2">12.2 Indirizzi e trasporti</a><a class="lang-it" href="#integrazioni-mcp-utcp-3">12.3 Gli 8 strumenti</a><a class="lang-it" href="#kb-mcp-client">12.4 Collegare Claude, Antigravity, Cursor e gli altri client</a><a class="lang-it" href="#integrazioni-mcp-utcp-5">12.5 Esempi: JSON-RPC, curl e una pipeline</a><a class="lang-it" href="#integrazioni-mcp-utcp-6">12.6 UTCP: il manuale degli strumenti</a><a class="lang-it" href="#integrazioni-mcp-utcp-7">12.7 Sicurezza</a><a class="lang-it" href="#integrazioni-mcp-utcp-8">12.8 Dagli altri computer e con Germano Client</a><a class="lang-it" href="#integrazioni-mcp-utcp-9">Configurare Antigravity, Cursor, Codex e Claude Code</a><a class="lang-it" href="#integrazioni-mcp-utcp-10">1. Google Antigravity</a><a class="lang-it" href="#integrazioni-mcp-utcp-11">2. Configurazione OpenAI Codex CLI</a><a class="lang-it" href="#integrazioni-mcp-utcp-12">3. Cursor IDE</a><a class="lang-it" href="#integrazioni-mcp-utcp-13">4. Configurazione Claude Code (Anthropic)</a><a class="lang-en" href="#integrazioni-mcp-utcp-1-en">12.1 The input and output flow</a><a class="lang-en" href="#integrazioni-mcp-utcp-2-en">12.2 Addresses and transports</a><a class="lang-en" href="#integrazioni-mcp-utcp-3-en">12.3 The 8 tools</a><a class="lang-en" href="#kb-mcp-client-en">12.4 Connecting Claude, Antigravity, Cursor and the other clients</a><a class="lang-en" href="#integrazioni-mcp-utcp-5-en">12.5 Examples: JSON-RPC, curl and a pipeline</a><a class="lang-en" href="#integrazioni-mcp-utcp-6-en">12.6 UTCP: the tool manual</a><a class="lang-en" href="#integrazioni-mcp-utcp-7-en">12.7 Security</a><a class="lang-en" href="#integrazioni-mcp-utcp-8-en">12.8 From other computers and with Germano Client</a><a class="lang-en" href="#integrazioni-mcp-utcp-9-en">Configuring Antigravity, Cursor, Codex &amp; Claude Code</a><a class="lang-en" href="#integrazioni-mcp-utcp-10-en">1. Google Antigravity</a><a class="lang-en" href="#integrazioni-mcp-utcp-11-en">2. OpenAI Codex CLI Setup</a><a class="lang-en" href="#integrazioni-mcp-utcp-12-en">3. Cursor IDE</a><a class="lang-en" href="#integrazioni-mcp-utcp-13-en">4. Claude Code Setup (Anthropic)</a></div></div><div class="kb-toc-chapter" data-chapter="api-rest"><a class="sidebar-link" href="#api-rest"><span class="kb-num">13</span><span class="lang-it">API REST e sviluppatori</span><span class="lang-en">REST API & developers</span></a><div class="kb-toc-sub"><a class="lang-it" href="#api-rest-1">1. Anonimizzazione Testo (POST /api/v1/anonymize_text)</a><a class="lang-it" href="#api-rest-2">2. De-Anonimizzazione Testo (POST /api/v1/deanonymize_text)</a><a class="lang-it" href="#api-rest-3">3. Anonimizzazione File Singolo (POST /api/v1/anonymize)</a><a class="lang-it" href="#api-rest-4">4. Stato e Metriche del Motore (GET /api/status)</a><a class="lang-it" href="#api-rest-5">5. Ripristino Dati Veri in un File (POST /api/v1/deanonymize_file)</a><a class="lang-it" href="#api-rest-6">6. Remote Control dalla rete (/api/remote/v1/…, /api/auth/…)</a><a class="lang-it" href="#api-rest-7">7. Chatbot e Agenti AI in streaming (/api/harness/v2/…)</a><a class="lang-it" href="#api-rest-8">8. Assistente di configurazione delle AI (/api/ai/assist…, solo da questo computer)</a><a class="lang-it" href="#api-rest-9">Guida per sviluppatori: dai sorgenti GitHub all&#x27;esecuzione locale</a><a class="lang-it" href="#api-rest-10">Avvio rapido per sviluppatori in 4 passaggi:</a><a class="lang-en" href="#api-rest-1-en">1. Text Anonymization (POST /api/v1/anonymize_text)</a><a class="lang-en" href="#api-rest-2-en">2. Text De-Anonymization (POST /api/v1/deanonymize_text)</a><a class="lang-en" href="#api-rest-3-en">3. Single File Redaction (POST /api/v1/anonymize)</a><a class="lang-en" href="#api-rest-4-en">4. Engine Status &amp; Telemetry (GET /api/status)</a><a class="lang-en" href="#api-rest-5-en">5. Restore Real Data in a File (POST /api/v1/deanonymize_file)</a><a class="lang-en" href="#api-rest-6-en">6. Remote Control from the network (/api/remote/v1/…, /api/auth/…)</a><a class="lang-en" href="#api-rest-7-en">7. Streaming Chatbot &amp; AI Agents (/api/harness/v2/…)</a><a class="lang-en" href="#api-rest-8-en">8. AI configuration assistant (/api/ai/assist…, from this computer only)</a><a class="lang-en" href="#api-rest-9-en">Developer guide: running from GitHub sources</a><a class="lang-en" href="#api-rest-10-en">Quick developer setup in 4 steps:</a></div></div></div>
-<div class="kb-toc-group" data-group="support"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-help"/></svg><span class="lang-it">Supporto</span><span class="lang-en">Support</span></div><div class="kb-toc-chapter" data-chapter="faq"><a class="sidebar-link" href="#faq"><span class="kb-num">14</span><span class="lang-it">Domande frequenti (FAQ)</span><span class="lang-en">FAQ & troubleshooting</span></a><div class="kb-toc-sub"><a class="lang-it" href="#faq-1">Germano AI invia qualcosa su Internet?</a><a class="lang-it" href="#faq-2">Quanta memoria serve?</a><a class="lang-it" href="#faq-3">Germano funziona su Windows Server o in una macchina virtuale?</a><a class="lang-it" href="#faq-4">Dagli altri computer il Remote Control non si apre</a><a class="lang-it" href="#kb-motore-non-parte">Il motore non parte o compare un messaggio rosso di errore</a><a class="lang-it" href="#faq-6">Cosa succede se il programma indica che la porta 8181 è occupata?</a><a class="lang-it" href="#faq-7">Perché vedo l&#x27;avviso «Sono rimasti aperti ... processi del motore»?</a><a class="lang-it" href="#faq-8">Perché un file .doc o .ppt finisce tra i «Non riusciti»?</a><a class="lang-it" href="#faq-9">Come funzionano gli aggiornamenti? Devo fare qualcosa?</a><a class="lang-it" href="#faq-10">Cosa mostra esattamente la Glass Window? Posso fermare una richiesta già partita?</a><a class="lang-it" href="#faq-11">Antigravity, Qwen 4 Max, GLM 5.3 o Ollama sono in grigio: come li rendo utilizzabili?</a><a class="lang-it" href="#kb-profilo-pa">Come impedisco agli operatori di disattivare i filtri (Profilo PA)?</a><a class="lang-it" href="#faq-13">I file protetti mantengono la grafica e i font originali?</a><a class="lang-it" href="#faq-14">Come trasferisco documenti e dati protetti in una nuova cartella o su un altro PC?</a><a class="lang-it" href="#faq-15">Con il Server MCP, Cursor, Antigravity o Claude Desktop diventano protetti?</a><a class="lang-en" href="#faq-1-en">Does Germano AI transmit any data over the Internet?</a><a class="lang-en" href="#faq-2-en">How much memory is needed?</a><a class="lang-en" href="#faq-3-en">Does Germano work on Windows Server or in a virtual machine?</a><a class="lang-en" href="#faq-4-en">The Remote Control does not open from the other computers</a><a class="lang-en" href="#kb-motore-non-parte-en">The engine does not start or a red error message appears</a><a class="lang-en" href="#faq-6-en">What if port 8181 is reported in use?</a><a class="lang-en" href="#faq-7-en">Why do I see the «Sono rimasti aperti ... processi del motore» (engine processes left open) notice?</a><a class="lang-en" href="#faq-8-en">Why does a .doc or .ppt file end up among the «Non riusciti» (failed)?</a><a class="lang-en" href="#faq-9-en">How do updates work? Do I need to do anything?</a><a class="lang-en" href="#faq-10-en">What exactly does the Glass Window show? Can I stop a request that has already left?</a><a class="lang-en" href="#faq-11-en">Antigravity, Qwen 4 Max, GLM 5.3 or Ollama are greyed out: how do I make them usable?</a><a class="lang-en" href="#kb-profilo-pa-en">How do I prevent operators from disabling filters (PA profile)?</a><a class="lang-en" href="#faq-13-en">Do redacted files preserve their original typography and tables?</a><a class="lang-en" href="#faq-14-en">How do I transfer protected documents and data to a new folder or another PC?</a><a class="lang-en" href="#faq-15-en">With the MCP server, do Cursor, Antigravity or Claude Desktop become protected?</a></div></div></div>
+<div class="kb-toc-group" data-group="start"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-rocket"/></svg><span class="lang-it">Per iniziare</span><span class="lang-en">Getting started</span></div><div class="kb-toc-chapter" data-chapter="introduzione"><div class="kb-toc-row"><a class="sidebar-link" href="#introduzione"><span class="kb-num">1</span><span class="lang-it">Panoramica e modalità operativa</span><span class="lang-en">Overview & operating modes</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#kb-modalita-operativa">Modalità operativa: Standalone, Server, Client</a><a class="lang-it" href="#introduzione-2">Sistemi supportati: Windows 10/11, Windows Server e macchine virtuali</a><a class="lang-en" href="#kb-modalita-operativa-en">Operating mode: Standalone, Server, Client</a><a class="lang-en" href="#introduzione-2-en">Supported systems: Windows 10/11, Windows Server and virtual machines</a></div></div><div class="kb-toc-chapter" data-chapter="modalita-semplice"><div class="kb-toc-row"><a class="sidebar-link" href="#modalita-semplice"><span class="kb-num">2</span><span class="lang-it">Chatbot, Agenti AI e Glass Window</span><span class="lang-en">Chatbot, AI Agents & Glass Window</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#kb-chatbot">Chatbot e Agenti AI, passo per passo</a><a class="lang-it" href="#kb-selettore-modello">Il selettore del modello (in basso a destra)</a><a class="lang-it" href="#modalita-semplice-3">Il selettore dei parametri del modello</a><a class="lang-it" href="#modalita-semplice-4">Assistente di configurazione delle AI</a><a class="lang-it" href="#modalita-semplice-5">Risposte, conversazioni e strumenti</a><a class="lang-it" href="#kb-glass-window">Glass Window: tutto ciò che arriva al modello, in tempo reale</a><a class="lang-en" href="#kb-chatbot-en">Chatbot &amp; AI Agents, step by step</a><a class="lang-en" href="#kb-selettore-modello-en">The model picker (bottom right)</a><a class="lang-en" href="#modalita-semplice-3-en">The model parameters selector</a><a class="lang-en" href="#modalita-semplice-4-en">AI configuration assistant</a><a class="lang-en" href="#modalita-semplice-5-en">Answers, conversations and tools</a><a class="lang-en" href="#kb-glass-window-en">Glass Window: everything that reaches the model, in real time</a></div></div><div class="kb-toc-chapter" data-chapter="assistente-kb"><div class="kb-toc-row"><a class="sidebar-link" href="#assistente-kb"><span class="kb-num">3</span><span class="lang-it">Assistente Occhialoni e ricerca</span><span class="lang-en">Glasses assistant & search</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#kb-assistente">Come funziona l&#x27;assistente</a><a class="lang-it" href="#kb-ricerca">Ricerca nella Knowledge Base</a><a class="lang-en" href="#kb-assistente-en">How the assistant works</a><a class="lang-en" href="#kb-ricerca-en">Knowledge Base search</a></div></div></div>
+<div class="kb-toc-group" data-group="daily"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-folder"/></svg><span class="lang-it">Uso quotidiano</span><span class="lang-en">Everyday use</span></div><div class="kb-toc-chapter" data-chapter="sanitizzazione"><div class="kb-toc-row"><a class="sidebar-link" href="#sanitizzazione"><span class="kb-num">4</span><span class="lang-it">Sanitizzazione, cartelle e Vault</span><span class="lang-en">Sanitization, folders & Vault</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#kb-sanitizzazione-file">Sanitizzazione Manuale &amp; Vault: il lavoro in blocco sui file</a><a class="lang-it" href="#kb-sanitizzazione-testo">Sanitizzazione manuale di un testo e Vault</a><a class="lang-it" href="#sanitizzazione-3">Le 5 cartelle di lavoro</a><a class="lang-it" href="#sanitizzazione-4">Il ripristino automatico dei dati veri</a><a class="lang-it" href="#sanitizzazione-5">Come Funziona il Ciclo Completo in 3 Semplici Passaggi:</a><a class="lang-it" href="#kb-vault">Gestione del Vault delle Corrispondenze</a><a class="lang-en" href="#kb-sanitizzazione-file-en">Manual Sanitization &amp; Vault: batch work on files</a><a class="lang-en" href="#kb-sanitizzazione-testo-en">Manual text sanitization and Vault</a><a class="lang-en" href="#sanitizzazione-3-en">The 5 working folders</a><a class="lang-en" href="#sanitizzazione-4-en">Automatic restore of the real data</a><a class="lang-en" href="#sanitizzazione-5-en">The Complete 3-Step Lifecycle:</a><a class="lang-en" href="#kb-vault-en">Vault Memory Management</a></div></div><div class="kb-toc-chapter" data-chapter="formati"><div class="kb-toc-row"><a class="sidebar-link" href="#formati"><span class="kb-num">5</span><span class="lang-it">Formati di file supportati</span><span class="lang-en">Supported file formats</span></a></div><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="estensioni-office-chrome"><div class="kb-toc-row"><a class="sidebar-link" href="#estensioni-office-chrome"><span class="kb-num">6</span><span class="lang-it">Estensione Chrome e plugin Office</span><span class="lang-en">Chrome extension & Office plugins</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#estensioni-office-chrome-1">6.1 Pulsante «Anonimizza tutto» e rotellina categorie ⚙️</a><a class="lang-it" href="#kb-estensioni-installare">6.2 Come installarli (Suite e Germano Client)</a><a class="lang-it" href="#estensioni-office-chrome-3">6.3 Sicurezza e funzionamento locale</a><a class="lang-en" href="#estensioni-office-chrome-1-en">6.1 «Anonymize all» button &amp; configurable category gear ⚙️</a><a class="lang-en" href="#kb-estensioni-installare-en">6.2 How to install them (Suite &amp; Germano Client)</a><a class="lang-en" href="#estensioni-office-chrome-3-en">6.3 Security &amp; local architecture</a></div></div></div>
+<div class="kb-toc-group" data-group="privacy"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-shield"/></svg><span class="lang-it">Protezione, modelli e configurazione</span><span class="lang-en">Protection, models & configuration</span></div><div class="kb-toc-chapter" data-chapter="categorie"><div class="kb-toc-row"><a class="sidebar-link" href="#categorie"><span class="kb-num">7</span><span class="lang-it">Profili PA/PD e 19 categorie</span><span class="lang-en">PA/PD profiles & 19 categories</span></a></div><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="modelli-ia"><div class="kb-toc-row"><a class="sidebar-link" href="#modelli-ia"><span class="kb-num">8</span><span class="lang-it">11 modelli AI locali e RegEx</span><span class="lang-en">11 local AI models & RegEx</span></a></div><div class="kb-toc-sub"></div></div><div class="kb-toc-chapter" data-chapter="impostazioni"><div class="kb-toc-row"><a class="sidebar-link" href="#impostazioni"><span class="kb-num">9</span><span class="lang-it">Impostazioni, hardware e soglia</span><span class="lang-en">Settings, hardware & threshold</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#impostazioni-1">Impostazioni e controlli dettagliati</a><a class="lang-it" href="#kb-sezioni-impostazioni">Le sezioni delle Impostazioni</a><a class="lang-it" href="#impostazioni-3">Soglia AI, hardware e prestazioni</a><a class="lang-it" href="#kb-soglia">Soglia di Confidenza IA (Cursore di Sicurezza)</a><a class="lang-it" href="#impostazioni-5">Accelerazione Hardware</a><a class="lang-it" href="#impostazioni-6">Memoria RAM e Precisione del Modello</a><a class="lang-it" href="#impostazioni-7">Processori, thread e macchine virtuali</a><a class="lang-it" href="#impostazioni-8">Prestazioni e lavoro in parallelo</a><a class="lang-it" href="#impostazioni-9">Interfaccia bilingue (italiano/inglese)</a><a class="lang-en" href="#impostazioni-1-en">Settings &amp; detailed controls</a><a class="lang-en" href="#kb-sezioni-impostazioni-en">The Settings sections</a><a class="lang-en" href="#impostazioni-3-en">AI threshold, hardware &amp; performance</a><a class="lang-en" href="#kb-soglia-en">AI Confidence Threshold (Safety Slider)</a><a class="lang-en" href="#impostazioni-5-en">Hardware Acceleration Modes</a><a class="lang-en" href="#impostazioni-6-en">RAM and Model Precision</a><a class="lang-en" href="#impostazioni-7-en">Processors, threads and virtual machines</a><a class="lang-en" href="#impostazioni-8-en">Performance and parallel processing</a><a class="lang-en" href="#impostazioni-9-en">Bilingual interface (Italian/English)</a></div></div></div>
+<div class="kb-toc-group" data-group="dev"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-network"/></svg><span class="lang-it">Rete, sviluppatori e integrazioni</span><span class="lang-en">Network, developers & integrations</span></div><div class="kb-toc-chapter" data-chapter="rete-locale"><div class="kb-toc-row"><a class="sidebar-link" href="#rete-locale"><span class="kb-num">10</span><span class="lang-it">Server, Client, Remote e utenti</span><span class="lang-en">Server, Client, Remote & users</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#kb-remote-client">Web Remote Control e Germano Client: la stessa interfaccia su ogni dispositivo</a><a class="lang-it" href="#rete-locale-2">Germano Client: usare le AI del Server dai PC della rete</a><a class="lang-it" href="#rete-locale-3">Il Server espone le proprie AI ai client</a><a class="lang-it" href="#rete-locale-4">A prova di errore</a><a class="lang-it" href="#rete-locale-5">Gestione utenti</a><a class="lang-it" href="#rete-locale-6">Sicurezza dell&#x27;accesso dalla rete</a><a class="lang-it" href="#rete-locale-7">Germano Server senza finestra (Windows Server, macchine virtuali, avvio automatico)</a><a class="lang-it" href="#rete-locale-8">Rete e firewall su Windows Server e nelle macchine virtuali</a><a class="lang-en" href="#kb-remote-client-en">Web Remote Control and Germano Client: the same interface on every device</a><a class="lang-en" href="#rete-locale-2-en">Germano Client: use the Server&#x27;s AIs from the network PCs</a><a class="lang-en" href="#rete-locale-3-en">The Server exposes its AIs to the clients</a><a class="lang-en" href="#rete-locale-4-en">Fail-safe</a><a class="lang-en" href="#rete-locale-5-en">User management</a><a class="lang-en" href="#rete-locale-6-en">Network access security</a><a class="lang-en" href="#rete-locale-7-en">Germano Server without a window (Windows Server, virtual machines, automatic start)</a><a class="lang-en" href="#rete-locale-8-en">Network and firewall on Windows Server and in virtual machines</a></div></div><div class="kb-toc-chapter" data-chapter="proxy-agenti"><div class="kb-toc-row"><a class="sidebar-link" href="#proxy-agenti"><span class="kb-num">11</span><span class="lang-it">Proxy trasparente per AI e CLI</span><span class="lang-en">Transparent proxy for AIs & CLIs</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#proxy-agenti-1">Supporto Streaming SSE con `StreamTagBuffer`</a><a class="lang-it" href="#proxy-agenti-2">Supporto Chiamate Funzione &amp; Scrittura File (`tool_calls`)</a><a class="lang-it" href="#proxy-agenti-3">Cosa viene anonimizzato e cosa viene bloccato</a><a class="lang-en" href="#proxy-agenti-1-en">SSE Streaming via `StreamTagBuffer`</a><a class="lang-en" href="#proxy-agenti-2-en">Native Tool Calls &amp; File Editing (`tool_calls`)</a><a class="lang-en" href="#proxy-agenti-3-en">What is anonymized and what is blocked</a></div></div><div class="kb-toc-chapter" data-chapter="integrazioni-mcp-utcp"><div class="kb-toc-row"><a class="sidebar-link" href="#integrazioni-mcp-utcp"><span class="kb-num">12</span><span class="lang-it">MCP, UTCP ed editor/IDE</span><span class="lang-en">MCP, UTCP & editors/IDEs</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#integrazioni-mcp-utcp-1">12.1 Il flusso in ingresso e in uscita</a><a class="lang-it" href="#integrazioni-mcp-utcp-2">12.2 Indirizzi e trasporti</a><a class="lang-it" href="#integrazioni-mcp-utcp-3">12.3 Gli 8 strumenti</a><a class="lang-it" href="#kb-mcp-client">12.4 Collegare Claude, Antigravity, Cursor e gli altri client</a><a class="lang-it" href="#integrazioni-mcp-utcp-5">12.5 Esempi: JSON-RPC, curl e una pipeline</a><a class="lang-it" href="#integrazioni-mcp-utcp-6">12.6 UTCP: il manuale degli strumenti</a><a class="lang-it" href="#integrazioni-mcp-utcp-7">12.7 Sicurezza</a><a class="lang-it" href="#integrazioni-mcp-utcp-8">12.8 Dagli altri computer e con Germano Client</a><a class="lang-it" href="#integrazioni-mcp-utcp-9">Configurare Antigravity, Cursor, Codex e Claude Code</a><a class="lang-it" href="#integrazioni-mcp-utcp-10">1. Google Antigravity</a><a class="lang-it" href="#integrazioni-mcp-utcp-11">2. Configurazione OpenAI Codex CLI</a><a class="lang-it" href="#integrazioni-mcp-utcp-12">3. Cursor IDE</a><a class="lang-it" href="#integrazioni-mcp-utcp-13">4. Configurazione Claude Code (Anthropic)</a><a class="lang-en" href="#integrazioni-mcp-utcp-1-en">12.1 The input and output flow</a><a class="lang-en" href="#integrazioni-mcp-utcp-2-en">12.2 Addresses and transports</a><a class="lang-en" href="#integrazioni-mcp-utcp-3-en">12.3 The 8 tools</a><a class="lang-en" href="#kb-mcp-client-en">12.4 Connecting Claude, Antigravity, Cursor and the other clients</a><a class="lang-en" href="#integrazioni-mcp-utcp-5-en">12.5 Examples: JSON-RPC, curl and a pipeline</a><a class="lang-en" href="#integrazioni-mcp-utcp-6-en">12.6 UTCP: the tool manual</a><a class="lang-en" href="#integrazioni-mcp-utcp-7-en">12.7 Security</a><a class="lang-en" href="#integrazioni-mcp-utcp-8-en">12.8 From other computers and with Germano Client</a><a class="lang-en" href="#integrazioni-mcp-utcp-9-en">Configuring Antigravity, Cursor, Codex &amp; Claude Code</a><a class="lang-en" href="#integrazioni-mcp-utcp-10-en">1. Google Antigravity</a><a class="lang-en" href="#integrazioni-mcp-utcp-11-en">2. OpenAI Codex CLI Setup</a><a class="lang-en" href="#integrazioni-mcp-utcp-12-en">3. Cursor IDE</a><a class="lang-en" href="#integrazioni-mcp-utcp-13-en">4. Claude Code Setup (Anthropic)</a></div></div><div class="kb-toc-chapter" data-chapter="api-rest"><div class="kb-toc-row"><a class="sidebar-link" href="#api-rest"><span class="kb-num">13</span><span class="lang-it">API REST e sviluppatori</span><span class="lang-en">REST API & developers</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#api-rest-1">1. Anonimizzazione Testo (POST /api/v1/anonymize_text)</a><a class="lang-it" href="#api-rest-2">2. De-Anonimizzazione Testo (POST /api/v1/deanonymize_text)</a><a class="lang-it" href="#api-rest-3">3. Anonimizzazione File Singolo (POST /api/v1/anonymize)</a><a class="lang-it" href="#api-rest-4">4. Stato e Metriche del Motore (GET /api/status)</a><a class="lang-it" href="#api-rest-5">5. Ripristino Dati Veri in un File (POST /api/v1/deanonymize_file)</a><a class="lang-it" href="#api-rest-6">6. Remote Control dalla rete (/api/remote/v1/…, /api/auth/…)</a><a class="lang-it" href="#api-rest-7">7. Chatbot e Agenti AI in streaming (/api/harness/v2/…)</a><a class="lang-it" href="#api-rest-8">8. Assistente di configurazione delle AI (/api/ai/assist…, solo da questo computer)</a><a class="lang-it" href="#api-rest-9">Guida per sviluppatori: dai sorgenti GitHub all&#x27;esecuzione locale</a><a class="lang-it" href="#api-rest-10">Avvio rapido per sviluppatori in 4 passaggi:</a><a class="lang-en" href="#api-rest-1-en">1. Text Anonymization (POST /api/v1/anonymize_text)</a><a class="lang-en" href="#api-rest-2-en">2. Text De-Anonymization (POST /api/v1/deanonymize_text)</a><a class="lang-en" href="#api-rest-3-en">3. Single File Redaction (POST /api/v1/anonymize)</a><a class="lang-en" href="#api-rest-4-en">4. Engine Status &amp; Telemetry (GET /api/status)</a><a class="lang-en" href="#api-rest-5-en">5. Restore Real Data in a File (POST /api/v1/deanonymize_file)</a><a class="lang-en" href="#api-rest-6-en">6. Remote Control from the network (/api/remote/v1/…, /api/auth/…)</a><a class="lang-en" href="#api-rest-7-en">7. Streaming Chatbot &amp; AI Agents (/api/harness/v2/…)</a><a class="lang-en" href="#api-rest-8-en">8. AI configuration assistant (/api/ai/assist…, from this computer only)</a><a class="lang-en" href="#api-rest-9-en">Developer guide: running from GitHub sources</a><a class="lang-en" href="#api-rest-10-en">Quick developer setup in 4 steps:</a></div></div></div>
+<div class="kb-toc-group" data-group="support"><div class="kb-toc-group-title"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-help"/></svg><span class="lang-it">Supporto</span><span class="lang-en">Support</span></div><div class="kb-toc-chapter" data-chapter="faq"><div class="kb-toc-row"><a class="sidebar-link" href="#faq"><span class="kb-num">14</span><span class="lang-it">Domande frequenti (FAQ)</span><span class="lang-en">FAQ & troubleshooting</span></a><button type="button" class="kb-toc-expand" aria-expanded="false" data-kb-ui="expandSub" data-kb-ui-attr="aria-label" aria-label="Mostra sezioni"><svg class="kb-ico" aria-hidden="true" focusable="false"><use href="#kbi-right"/></svg></button></div><div class="kb-toc-sub"><a class="lang-it" href="#faq-1">Germano AI invia qualcosa su Internet?</a><a class="lang-it" href="#faq-2">Quanta memoria serve?</a><a class="lang-it" href="#faq-3">Germano funziona su Windows Server o in una macchina virtuale?</a><a class="lang-it" href="#faq-4">Dagli altri computer il Remote Control non si apre</a><a class="lang-it" href="#kb-motore-non-parte">Il motore non parte o compare un messaggio rosso di errore</a><a class="lang-it" href="#faq-6">Cosa succede se il programma indica che la porta 8181 è occupata?</a><a class="lang-it" href="#faq-7">Perché vedo l&#x27;avviso «Sono rimasti aperti ... processi del motore»?</a><a class="lang-it" href="#faq-8">Perché un file .doc o .ppt finisce tra i «Non riusciti»?</a><a class="lang-it" href="#faq-9">Come funzionano gli aggiornamenti? Devo fare qualcosa?</a><a class="lang-it" href="#faq-10">Cosa mostra esattamente la Glass Window? Posso fermare una richiesta già partita?</a><a class="lang-it" href="#faq-11">Antigravity, Qwen 4 Max, GLM 5.3 o Ollama sono in grigio: come li rendo utilizzabili?</a><a class="lang-it" href="#kb-profilo-pa">Come impedisco agli operatori di disattivare i filtri (Profilo PA)?</a><a class="lang-it" href="#faq-13">I file protetti mantengono la grafica e i font originali?</a><a class="lang-it" href="#faq-14">Come trasferisco documenti e dati protetti in una nuova cartella o su un altro PC?</a><a class="lang-it" href="#faq-15">Con il Server MCP, Cursor, Antigravity o Claude Desktop diventano protetti?</a><a class="lang-en" href="#faq-1-en">Does Germano AI transmit any data over the Internet?</a><a class="lang-en" href="#faq-2-en">How much memory is needed?</a><a class="lang-en" href="#faq-3-en">Does Germano work on Windows Server or in a virtual machine?</a><a class="lang-en" href="#faq-4-en">The Remote Control does not open from the other computers</a><a class="lang-en" href="#kb-motore-non-parte-en">The engine does not start or a red error message appears</a><a class="lang-en" href="#faq-6-en">What if port 8181 is reported in use?</a><a class="lang-en" href="#faq-7-en">Why do I see the «Sono rimasti aperti ... processi del motore» (engine processes left open) notice?</a><a class="lang-en" href="#faq-8-en">Why does a .doc or .ppt file end up among the «Non riusciti» (failed)?</a><a class="lang-en" href="#faq-9-en">How do updates work? Do I need to do anything?</a><a class="lang-en" href="#faq-10-en">What exactly does the Glass Window show? Can I stop a request that has already left?</a><a class="lang-en" href="#faq-11-en">Antigravity, Qwen 4 Max, GLM 5.3 or Ollama are greyed out: how do I make them usable?</a><a class="lang-en" href="#kb-profilo-pa-en">How do I prevent operators from disabling filters (PA profile)?</a><a class="lang-en" href="#faq-13-en">Do redacted files preserve their original typography and tables?</a><a class="lang-en" href="#faq-14-en">How do I transfer protected documents and data to a new folder or another PC?</a><a class="lang-en" href="#faq-15-en">With the MCP server, do Cursor, Antigravity or Claude Desktop become protected?</a></div></div></div>
 </nav></aside>
 <div class="kb-scrim" id="kb-scrim"></div>
 <div class="kb-main">
@@ -2774,16 +2843,18 @@ python germano_desktop.py</code></pre>
 <!--/KB:BODY-->
 <!--KB:SCRIPTS-->
 <script>
-/* Germano AI 2.10 - Knowledge Base: interfaccia (turno 43). Lingua, indice con evidenziazione del capitolo in lettura,
+/* Germano AI 2.10 - Knowledge Base: interfaccia. Lingua, indice con evidenziazione del capitolo in lettura,
    filtri per area, pulsanti «Copia» (anche su http:// della rete locale e file://), stampa, indice a pannello sugli schermi stretti.
    Nessuna richiesta di rete, nessun HTML costruito da testo: solo textContent / createElement. */
 (function () {
     'use strict';
     var UI = {
         it: { copy: 'Copia', copied: 'Copiato!', copyFail: 'Copia non riuscita', toc: 'Indice', closeToc: 'Chiudi l’indice',
-              top: 'Torna su', print: 'Stampa', openAll: 'Apri tutte', closeAll: 'Chiudi tutte', title: 'Guida di Germano AI' },
+              top: 'Torna su', print: 'Stampa', openAll: 'Apri tutte', closeAll: 'Chiudi tutte', title: 'Guida di Germano AI',
+              expandSub: 'Mostra o nascondi le sezioni', showAll: 'Mostra tutti', filterNote: 'Filtro attivo' },
         en: { copy: 'Copy', copied: 'Copied!', copyFail: 'Copy failed', toc: 'Contents', closeToc: 'Close the contents',
-              top: 'Back to top', print: 'Print', openAll: 'Open all', closeAll: 'Close all', title: 'Germano AI Guide' }
+              top: 'Back to top', print: 'Print', openAll: 'Open all', closeAll: 'Close all', title: 'Germano AI Guide',
+              expandSub: 'Show or hide sections', showAll: 'Show all', filterNote: 'Active filter' }
     };
     function cur() { return document.body.getAttribute('data-lang') === 'en' ? 'en' : 'it'; }
     function tx(k) { return UI[cur()][k]; }
@@ -2816,6 +2887,7 @@ python germano_desktop.py</code></pre>
             window.history.replaceState(window.history.state, '', url.href);
         } catch (e) { /* file:// o archiviazione non disponibile */ }
         applyUiTexts();
+        updateTocFilterBar(document.body.getAttribute('data-kb-filter') || 'all');
         if (typeof window.kbAfterLang === 'function') window.kbAfterLang(lang);
         spyRefresh();
     };
@@ -2905,6 +2977,7 @@ python germano_desktop.py</code></pre>
         }
     }
     function pickCurrent() {
+        if (document.body.classList.contains('kb-toc-open')) return;
         var best = '', bestTop = -Infinity;
         var line = (document.querySelector('.kb-search') || { offsetHeight: 100 }).offsetHeight + 24;
         sections.forEach(function (sec) {
@@ -2930,6 +3003,7 @@ python germano_desktop.py</code></pre>
     var subLinks = Array.prototype.slice.call(document.querySelectorAll('.kb-toc-sub a'));
     var subTimer = 0;
     function subRefresh() {
+        if (document.body.classList.contains('kb-toc-open')) return;
         var line = (document.querySelector('.kb-search') || { offsetHeight: 100 }).offsetHeight + 30;
         var best = null, bestTop = -Infinity;
         subLinks.forEach(function (a) {
@@ -2955,6 +3029,19 @@ python germano_desktop.py</code></pre>
     // ------------------------------------------------------------------ filtri per area
     var pills = Array.prototype.slice.call(document.querySelectorAll('.kb-pill'));
     var groups = Array.prototype.slice.call(document.querySelectorAll('.kb-toc-group'));
+    var tocFilterBar = document.getElementById('kb-toc-filter-bar');
+    var tocFilterLabel = document.getElementById('kb-toc-filter-label');
+    var tocFilterReset = document.getElementById('kb-toc-filter-reset');
+    function updateTocFilterBar(key) {
+        if (!tocFilterBar || !tocFilterLabel) return;
+        var active = key && key !== 'all';
+        tocFilterBar.hidden = !active;
+        if (!active) return;
+        var p = document.querySelector('.kb-pill[data-filter="' + key + '"]');
+        var pName = p ? (p.querySelector('.lang-' + cur()) || p).textContent.trim() : key;
+        tocFilterLabel.textContent = tx('filterNote') + ': ' + pName;
+    }
+    if (tocFilterReset) tocFilterReset.addEventListener('click', function () { applyFilter('all'); });
     function applyFilter(key) {
         key = key || 'all';
         document.body.setAttribute('data-kb-filter', key);
@@ -2969,6 +3056,7 @@ python germano_desktop.py</code></pre>
         groups.forEach(function (g) {
             g.classList.toggle('kb-filtered-out', !g.querySelector('.kb-toc-chapter:not(.kb-filtered-out)'));
         });
+        updateTocFilterBar(key);
         spyRefresh();
         if (typeof window.kbAfterFilter === 'function') window.kbAfterFilter(key);
     }
@@ -2994,27 +3082,64 @@ python germano_desktop.py</code></pre>
 
     // ------------------------------------------------------------------ indice a pannello (schermi stretti)
     function setToc(open) {
+        open = !!open;
+        if (open) {
+            if (window.GermanoKB && window.GermanoKB.closePanel) window.GermanoKB.closePanel();
+            if (typeof window.GermanoSiteNavClose === 'function') window.GermanoSiteNavClose();
+            if (sidebar) {
+                // mostra tutti i capitoli dall'inizio (o centra delicatamente il capitolo corrente se molto in basso)
+                var activeLink = currentId && chapters[currentId] ? chapters[currentId].querySelector('.sidebar-link') : null;
+                sidebar.scrollTop = 0;
+                if (activeLink && activeLink.offsetTop > sidebar.clientHeight - 120) {
+                    sidebar.scrollTop = Math.max(0, activeLink.offsetTop - 140);
+                }
+            }
+        }
+        html.classList.toggle('kb-toc-open', open);
         document.body.classList.toggle('kb-toc-open', open);
         var t = document.getElementById('kb-toc-toggle');
         if (t) t.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
+    window.GermanoKBToc = {
+        open: function () { setToc(true); },
+        close: function () { setToc(false); },
+        isOpen: function () { return document.body.classList.contains('kb-toc-open'); }
+    };
     Array.prototype.forEach.call(document.querySelectorAll('[data-kb-toc]'), function (b) {
         b.addEventListener('click', function (e) { e.stopPropagation(); setToc(b.getAttribute('data-kb-toc') === 'open' ? !document.body.classList.contains('kb-toc-open') : false); });
     });
     var scrim = document.getElementById('kb-scrim');
     if (scrim) scrim.addEventListener('click', function () { setToc(false); });
     if (sidebar) sidebar.addEventListener('click', function (e) {
+        var exp = e.target.closest && e.target.closest('.kb-toc-expand');
+        if (exp) {
+            e.preventDefault();
+            e.stopPropagation();
+            var chEl = exp.closest('.kb-toc-chapter');
+            if (chEl) {
+                var on = chEl.classList.toggle('is-sub-open');
+                exp.setAttribute('aria-expanded', on ? 'true' : 'false');
+            }
+            return;
+        }
         var a = e.target.closest && e.target.closest('a[href^="#"]');
         if (!a) return;
         var id = a.getAttribute('href').slice(1);
         var target = window.GermanoKB && window.GermanoKB.resolve ? window.GermanoKB.resolve(id) : document.getElementById(id);
+        var wasOpen = document.body.classList.contains('kb-toc-open');
         if (target) {
             e.preventDefault();
-            window.GermanoKBFilter.reveal(target);
-            if (window.GermanoKB && window.GermanoKB.goTo) window.GermanoKB.goTo(id);
-            else target.scrollIntoView({ block: 'start' });
+            setToc(false);
+            var navigate = function () {
+                window.GermanoKBFilter.reveal(target);
+                if (window.GermanoKB && window.GermanoKB.goTo) window.GermanoKB.goTo(id);
+                else target.scrollIntoView({ block: 'start' });
+            };
+            if (wasOpen && typeof requestAnimationFrame === 'function') requestAnimationFrame(navigate);
+            else navigate();
+        } else {
+            setToc(false);
         }
-        setToc(false);
     });
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && document.body.classList.contains('kb-toc-open')) setToc(false);
@@ -3064,7 +3189,7 @@ python germano_desktop.py</code></pre>
 })();
 </script>
 <script>
-/* Germano AI 2.10 - Knowledge Base: ricerca istantanea offline (turno 42, filtri e riquadri apribili dal turno 43).
+/* Germano AI 2.00 - Knowledge Base: ricerca istantanea offline (turno 42, filtri e riquadri apribili dal turno 43).
    Tutto nel browser, nessuna richiesta di rete: indicizza titoli, paragrafi, elenchi, tabelle, FAQ e codice della lingua attiva
    (anche dentro i riquadri chiusi, che si aprono da soli quando si sceglie il risultato).
    Il testo della guida entra nei risultati solo come testo (textContent / createElement), mai come HTML.
@@ -3502,6 +3627,7 @@ python germano_desktop.py</code></pre>
         var hit = shown[i];
         if (!hit) return;
         closePanel();
+        if (document.activeElement === input) input.blur();
         var u = hit.u;
         goTo(u.el, u.el.id || u.anchor);
     }
@@ -3595,7 +3721,7 @@ python germano_desktop.py</code></pre>
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
     if (kbdEl && /Mac|iPhone|iPad/.test(navigator.platform || '')) kbdEl.textContent = '/ · ⌘K';
     window.GermanoKB = { ready: true, search: function (q) { input.value = String(q || '').slice(0, 120); run(true); },
-        goTo: goToAnchor, resolve: resolveAnchor, lang: lang };
+        goTo: goToAnchor, resolve: resolveAnchor, lang: lang, closePanel: closePanel };
     try {
         if (window.parent !== window && /^https?:$/.test(window.location.protocol)) {
             window.parent.postMessage({ type: 'germano-kb-ready' }, window.location.origin);
